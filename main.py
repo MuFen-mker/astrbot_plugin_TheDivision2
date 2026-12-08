@@ -38,6 +38,7 @@ class TheDivision2Plugin(Star):
             "gear_card": "templates/gear_card.html",
             "weekly_report": "templates/weekly_report.html",
             "daily_rotation": "templates/daily_rotation.html",
+            "equipment_filter_card": "templates/equipment_filter_card.html",
         }
         for name, path in template_files.items():
             full_path = os.path.join(os.path.dirname(__file__), path)
@@ -63,6 +64,10 @@ class TheDivision2Plugin(Star):
         self.activity_cache = self._load_activity_cache_sync()
         self.translations_cache = self._load_translations_cache_sync()
         self.equipment_group_cache = self._load_equipment_group_cache_sync()
+
+        # ---------- 性能优化：属性加成反查索引 ----------
+        self.attribute_aliases = self._load_attribute_aliases_sync()
+        self.equipment_effect_index = self._load_equipment_effect_index_sync()
 
     async def _load_weapon_attributes_map_async(self):
         db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
@@ -212,6 +217,9 @@ class TheDivision2Plugin(Star):
 
     _EFFECT_SEG_RE = re.compile(r'\s+(?=[+\-]\s*\d)')
 
+    # 单条套装加成里的「属性名」：数值打头，其后到下一个数字/括号前的中文部分
+    _ATTR_NAME_RE = re.compile(r'^[+\-]?\s*\d+(?:\.\d+)?\s*[%％]?\s*([^\d%％（()）＋+\-]+)')
+
     def format_effect(self, effect):
         """套装加成：一行里多个加成时拆成多行（<br>），并给数值加高亮"""
         lines = []
@@ -224,6 +232,30 @@ class TheDivision2Plugin(Star):
                 continue
             lines.append('<br>'.join(self.format_description(s) for s in segs))
         return lines
+
+    def _extract_effect_attributes(self, effect):
+        """从套装加成文本中抽取属性名列表（去重保序）
+
+        仅保留「数值打头」的加成片段，因此 `每发子弹威胁提高150%`
+        这类自由描述不会进入属性词表。
+        """
+        names = []
+        for raw in (effect or '').split('\n'):
+            raw = raw.strip()
+            if not raw:
+                continue
+            for seg in self._EFFECT_SEG_RE.split(raw):
+                # 先剥离 (PVP:xx%)，避免 PVP 段干扰属性名截取
+                seg = self._DESC_PVP_RE.sub('', seg).strip()
+                if not seg:
+                    continue
+                m = self._ATTR_NAME_RE.match(seg)
+                if not m:
+                    continue
+                name = m.group(1).strip(' +、,，')
+                if name and name not in names:
+                    names.append(name)
+        return names
 
     def parse_number(self, s):
         """安全地将字符串转为数字（支持逗号分隔符）"""
@@ -241,7 +273,10 @@ class TheDivision2Plugin(Star):
         # 如果缓存尚未加载，返回空列表
         if self.name_cache is None:
             return []
-        all_names = self.name_cache.get(table, [])
+        return self._suggest_from_names(self.name_cache.get(table, []), keyword, limit)
+
+    def _suggest_from_names(self, all_names, keyword: str, limit: int = 5) -> list:
+        """对任意名称列表做模糊建议（同步）"""
         if not all_names:
             return []
 
@@ -599,6 +634,124 @@ class TheDivision2Plugin(Star):
             return {row[0]: row[1] for row in rows if row[0] and row[1]}
         finally:
             conn.close()
+
+    def _load_attribute_aliases_sync(self):
+        """同步加载属性别名映射 (别名 -> 标准属性名)"""
+        alias_path = os.path.join(os.path.dirname(__file__), "attribute_aliases.json")
+        try:
+            with open(alias_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return {k: v for k, v in data.items() if not k.startswith("_") and isinstance(v, str)}
+        except FileNotFoundError:
+            logger.warning(f"属性别名文件未找到，已跳过: {alias_path}")
+            return {}
+        except Exception as e:
+            logger.error(f"加载属性别名文件失败: {e}")
+            return {}
+
+    def _load_equipment_effect_index_sync(self):
+        """同步加载套装加成索引：属性名 -> 装备组/品牌行
+
+        属性词表直接从 equipment_group.effect 文本派生，随赛季数据自动更新，
+        无需额外建表或迁移。
+        """
+        import sqlite3
+        empty = {"rows": {}, "index": {}}
+        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        if not os.path.exists(db_path):
+            logger.warning(f"数据库文件不存在，套装加成索引为空: {db_path}")
+            return empty
+        conn = sqlite3.connect(db_path)
+        try:
+            cursor = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='equipment_group'")
+            if not cursor.fetchone():
+                logger.warning("equipment_group 表不存在，跳过套装加成索引")
+                return empty
+            cursor = conn.execute(
+                "SELECT id, name_zh, name_en, type, effect FROM equipment_group"
+            )
+            rows = {}
+            index = {}
+            for row_id, name_zh, name_en, group_type, effect in cursor.fetchall():
+                rows[str(row_id)] = {
+                    "id": str(row_id),
+                    "name_zh": name_zh or "",
+                    "name_en": name_en or "",
+                    "type": group_type or "",
+                    "effect": effect or "",
+                }
+                for name in self._extract_effect_attributes(effect):
+                    index.setdefault(name, []).append(str(row_id))
+            logger.info(f"套装加成索引加载成功，共 {len(index)} 个属性")
+            return {"rows": rows, "index": index}
+        except Exception as e:
+            logger.error(f"加载套装加成索引失败: {e}")
+            return empty
+        finally:
+            conn.close()
+
+    # ==================== 属性加成反查 ====================
+    def _normalize_attribute_keyword(self, keyword):
+        """属性关键词归一化：去全部空白、拉丁字母小写"""
+        return re.sub(r'[\s\u3000]+', '', str(keyword or "")).lower()
+
+    def _resolve_effect_attribute(self, keyword):
+        """把用户输入解析为属性名列表
+
+        Returns:
+            (归一化后的关键词, 命中的属性名列表)；未命中时属性列表为空
+        """
+        key = self._normalize_attribute_keyword(keyword)
+        if not key:
+            return "", []
+        # 别名优先（危房 -> 危害防护）
+        key = self._normalize_attribute_keyword(self.attribute_aliases.get(key, key))
+        all_names = list(self.equipment_effect_index.get("index", {}).keys())
+        if not all_names:
+            return key, []
+        # 1. 精确命中
+        exact = [n for n in all_names if self._normalize_attribute_keyword(n) == key]
+        if exact:
+            return key, exact
+        # 2. 包含关系（支持「技能」「伤害」这类粗查）
+        partial = [n for n in all_names if key in self._normalize_attribute_keyword(n)
+                   or self._normalize_attribute_keyword(n) in key]
+        return key, partial
+
+    def _highlight_attributes(self, lines, attr_names):
+        """在已渲染的加成行里高亮命中的属性名"""
+        terms = [n for n in (attr_names or []) if n]
+        if not lines or not terms:
+            return lines
+        pattern = re.compile('|'.join(re.escape(t) for t in sorted(terms, key=len, reverse=True)))
+        return [pattern.sub(lambda m: f'<span class="td2-match">{m.group(0)}</span>', line) for line in lines]
+
+    def _collect_effect_matches(self, attr_names):
+        """按属性名收集套装行（品牌在前、装备组在后），供模板渲染"""
+        index = self.equipment_effect_index.get("index", {})
+        rows = self.equipment_effect_index.get("rows", {})
+        matched_ids = []
+        for name in attr_names or []:
+            for row_id in index.get(name, []):
+                if row_id not in matched_ids:
+                    matched_ids.append(row_id)
+
+        items = []
+        for row_id in matched_ids:
+            row = rows.get(row_id)
+            if not row:
+                continue
+            is_brand = row["type"] == "品牌"
+            items.append({
+                "id": row["id"],
+                "name_zh": row["name_zh"],
+                "name_en": row["name_en"],
+                "type": row["type"],
+                "start_num": 1 if is_brand else 2,
+                "effect_lines": self._highlight_attributes(self.format_effect(row["effect"]), attr_names),
+            })
+        items.sort(key=lambda it: (it["type"] != "品牌", int(it["id"]) if it["id"].isdigit() else 0))
+        return items
 
     @filter.command("数据查询")
     async def on_query(self, event: AstrMessageEvent, username: str = None, platform_arg: str = None):
@@ -1490,7 +1643,74 @@ class TheDivision2Plugin(Star):
         except Exception as e:
             logger.error(f"装备卡片渲染失败: {e}")
             yield event.plain_result("生成图片失败，请稍后重试")
-    
+
+    @filter.command("筛选", alias={"筛选套装"})
+    async def equipment_filter(self, event: AstrMessageEvent):
+        """按套装加成反查品牌/装备组，例如：/筛选 危害防护"""
+        max_rows = 24
+
+        # 属性名可能含空格，直接解析原始消息文本（与 /武器 一致）
+        # 用 search 兼容任意唤醒前缀（/、# 或空）
+        text = event.message_str.strip()
+        match = re.search(r'筛选(?:套装)?\s+(.+)$', text)
+        if not match or not match.group(1).strip():
+            yield event.plain_result("请提供属性名称，例如：\n/筛选 危害防护\n/筛选套装 爆率（支持别名）")
+            return
+
+        keyword = match.group(1).strip()
+        if not self.equipment_effect_index.get("index"):
+            yield event.plain_result("属性数据未加载，请检查 data/data.db")
+            return
+
+        _, attr_names = self._resolve_effect_attribute(keyword)
+        if not attr_names:
+            suggestions = self._suggest_from_names(
+                sorted(self.equipment_effect_index.get("index", {}).keys()), keyword
+            )
+            if suggestions:
+                msg = f"🤔未找到带有「{keyword}」的装备组/品牌。\n你可能想找\n" + "\n".join(
+                    [f"• {s}" for s in suggestions]
+                )
+                yield event.plain_result(msg)
+                return
+            yield event.plain_result(f"🤔未找到带有「{keyword}」的装备组/品牌")
+            return
+
+        items = self._collect_effect_matches(attr_names)
+        if not items:
+            yield event.plain_result(f"🤔未找到带有「{keyword}」的装备组/品牌")
+            return
+
+        total = len(items)
+        truncated = total > max_rows
+        if truncated:
+            items = items[:max_rows]
+
+        template = self.templates.get("equipment_filter_card")
+        if not template:
+            yield event.plain_result("属性反查卡片模板未加载")
+            return
+        html = template.render(
+            keyword=keyword,
+            matched=attr_names,
+            items=items,
+            total=total,
+            truncated=truncated,
+        )
+
+        options = {
+            "type": "png",
+            "full_page": True,
+            "scale": "css",
+            "omit_background": True
+        }
+        try:
+            img_url = await self.html_render(html, {}, options=options)
+            yield event.image_result(img_url)
+        except Exception as e:
+            logger.error(f"属性反查卡片渲染失败: {e}")
+            yield event.plain_result("生成图片失败，请稍后重试")
+
     @filter.command("装备")
     async def gear_query(self, event: AstrMessageEvent, name: str = None):
         if not name:

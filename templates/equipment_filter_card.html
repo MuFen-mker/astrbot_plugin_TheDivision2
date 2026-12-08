@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ISAC · 属性反查</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        :root {
+            --isac-orange: #ff8500;
+            --bg-dark: rgba(12, 12, 18, 0.94);
+            --border-glow: rgba(255, 133, 0, 0.4);
+            --text-primary: #ffffff;
+            --text-dim: rgba(255, 255, 255, 0.7);
+            --panel-bg: rgba(20, 20, 28, 0.75);
+            --gold: #ffcc00;
+            --green: #a0ffa0;
+            --green-deep: #66ff66;
+        }
+
+        html {
+            background-color: #0a0a0f;
+            background-image:
+                radial-gradient(circle at 30% 20%, rgba(255, 133, 0, 0.12) 0%, transparent 70%),
+                linear-gradient(0deg, transparent 0px, transparent 31px, rgba(255, 133, 0, 0.1) 32px, transparent 33px),
+                linear-gradient(90deg, transparent 0px, transparent 31px, rgba(255, 133, 0, 0.1) 32px, transparent 33px);
+            background-size: auto, 100% 64px, 64px 100%;
+            background-repeat: no-repeat, repeat, repeat;
+        }
+
+        body {
+            width: 1419px;
+            margin: 0 auto;
+            padding: 66px;
+            background: transparent;
+            font-family: 'Segoe UI', 'Orbitron', 'Rajdhani', 'Roboto', sans-serif;
+        }
+
+        .scanline {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(to bottom, transparent 50%, rgba(0, 0, 0, 0.1) 51%);
+            background-size: 100% 6px;
+            pointer-events: none;
+            opacity: 0.4;
+            z-index: 10;
+        }
+
+        .filter-card {
+            background: var(--bg-dark);
+            width: 100%;
+            border-left: 11px solid var(--isac-orange);
+            box-shadow: 0 46px 74px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 133, 0, 0.2) inset, 0 0 36px rgba(255, 133, 0, 0.3);
+            padding: 53px 59px 59px 59px;
+            clip-path: polygon(0 0, 98% 0, 100% 3%, 100% 100%, 2% 100%, 0 97%);
+            position: relative;
+        }
+
+        .deco-dots {
+            position: absolute;
+            top: 33px;
+            right: 46px;
+            display: flex;
+            gap: 13px;
+        }
+        .dot {
+            width: 11px;
+            height: 11px;
+            background: var(--isac-orange);
+            box-shadow: 0 0 8px var(--isac-orange);
+            border-radius: 2px;
+        }
+
+        /* 头部 */
+        .filter-header {
+            border-bottom: 3px solid var(--border-glow);
+            padding-bottom: 1.6rem;
+            margin-bottom: 2.2rem;
+        }
+        .filter-title {
+            font-size: 2.6rem;
+            font-weight: 800;
+            letter-spacing: 1.5px;
+            color: var(--isac-orange);
+            line-height: 1.25;
+        }
+        .filter-subtitle {
+            margin-top: 0.7rem;
+            font-size: 1.05rem;
+            color: var(--text-dim);
+            font-family: 'Courier New', monospace;
+            line-height: 1.5;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+        }
+        .filter-count {
+            display: inline-block;
+            margin-top: 0.9rem;
+            padding: 0.33rem 1.3rem;
+            font-size: 1.05rem;
+            font-weight: bold;
+            color: var(--isac-orange);
+            background: rgba(255, 133, 0, 0.15);
+            border-left: 5px solid var(--isac-orange);
+            border-radius: 0 7px 7px 0;
+        }
+
+        /* 纵向排列的套装行 */
+        .filter-list {
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+        }
+
+        .filter-row {
+            display: flex;
+            gap: 1.3rem;
+            align-items: flex-start;
+            background: var(--panel-bg);
+            border-radius: 18px;
+            padding: 1.1rem 1.4rem;
+            border-left: 6px solid var(--isac-orange);
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
+            border-right: 1px solid rgba(255, 255, 255, 0.06);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .filter-row.brand {
+            border-left-color: var(--gold);
+            box-shadow: 0 0 0 1px rgba(255, 204, 0, 0.18) inset;
+        }
+        .filter-row.gearset {
+            border-left-color: var(--green);
+            box-shadow: 0 0 0 1px rgba(160, 255, 160, 0.18) inset;
+        }
+
+        .filter-icon {
+            width: 74px;
+            height: 74px;
+            flex-shrink: 0;
+            background: #11161f;
+            border-radius: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 8px;
+            overflow: hidden;
+        }
+        .filter-icon img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            display: block;
+        }
+        .filter-row.brand .filter-icon {
+            border: 2px solid var(--gold);
+        }
+        .filter-row.gearset .filter-icon {
+            border: 2px solid var(--green);
+        }
+
+        .filter-main {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .filter-name-line {
+            display: flex;
+            align-items: baseline;
+            flex-wrap: wrap;
+            gap: 0.8rem;
+            margin-bottom: 0.55rem;
+        }
+        .filter-name {
+            font-size: 1.55rem;
+            font-weight: bold;
+            line-height: 1.25;
+            color: var(--text-primary);
+        }
+        .filter-row.brand .filter-name {
+            color: var(--gold);
+        }
+        .filter-row.gearset .filter-name {
+            color: var(--green);
+        }
+        .filter-type {
+            font-size: 0.85rem;
+            font-weight: bold;
+            letter-spacing: 1px;
+            padding: 0.16rem 0.75rem;
+            border-radius: 0 6px 6px 0;
+            white-space: nowrap;
+        }
+        .filter-row.brand .filter-type {
+            color: var(--gold);
+            background: rgba(255, 204, 0, 0.18);
+            border-left: 3px solid var(--gold);
+        }
+        .filter-row.gearset .filter-type {
+            color: var(--green);
+            background: rgba(160, 255, 160, 0.18);
+            border-left: 3px solid var(--green);
+        }
+
+        .filter-effects {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        .filter-effect {
+            font-size: 0.98rem;
+            line-height: 1.5;
+            color: var(--text-primary);
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+        }
+        .filter-piece {
+            font-weight: bold;
+            color: var(--text-dim);
+            margin-right: 0.4rem;
+        }
+        .filter-row.brand .filter-piece {
+            color: var(--gold);
+        }
+        .filter-row.gearset .filter-piece {
+            color: var(--green);
+        }
+
+        .filter-footer {
+            margin-top: 2rem;
+            padding-top: 1.1rem;
+            border-top: 2px solid rgba(255, 133, 0, 0.25);
+            font-size: 1rem;
+            color: var(--text-dim);
+            line-height: 1.5;
+            text-align: center;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+        }
+        .filter-warning {
+            color: var(--isac-orange);
+            font-weight: bold;
+        }
+
+        @media (max-width: 1500px) {
+            body { width: auto; padding: 40px; }
+            .filter-title { font-size: 2rem; }
+            .filter-name { font-size: 1.25rem; }
+            .filter-icon { width: 60px; height: 60px; }
+        }
+
+        /* ---------- 描述文本里的数值高亮 ---------- */
+        .td2-val { color: #ffb347; font-weight: 600; }
+        .td2-pvp { color: #ff6b6b; font-weight: 600; }
+        .td2-match { color: #ffd166; font-weight: 700; }
+    </style>
+</head>
+<body>
+<div class="scanline"></div>
+<div class="filter-card">
+    <div class="deco-dots">
+        <div class="dot"></div><div class="dot"></div><div class="dot"></div><div class="dot"></div>
+    </div>
+
+    <div class="filter-header">
+        <div class="filter-title">属性反查 · {{ keyword }}</div>
+        <div class="filter-subtitle">
+            命中属性：{% for name in matched[:6] %}{{ name }}{% if not loop.last %} / {% endif %}{% endfor %}{% if matched|length > 6 %} 等 {{ matched|length }} 项{% endif %}
+        </div>
+        <div class="filter-count">共 {{ total }} 个品牌 / 装备组带有该加成</div>
+    </div>
+
+    <div class="filter-list">
+        {% for item in items %}
+        <div class="filter-row {{ 'brand' if item.type == '品牌' else 'gearset' }}">
+            <div class="filter-icon">
+                <img src="https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/Main%20icons/{{ item.name_zh|urlencode }}.png"
+                     alt="{{ item.name_zh|e }}"
+                     onerror="this.src='https://placehold.co/74x74/ff8500/111?text=?'">
+            </div>
+            <div class="filter-main">
+                <div class="filter-name-line">
+                    <div class="filter-name">{{ item.name_zh }}</div>
+                    <div class="filter-type">{% if item.type == '品牌' %}🏷️ 品牌{% else %}⚙️ 装备组{% endif %}</div>
+                </div>
+                <div class="filter-effects">
+                    {% for line in item.effect_lines %}
+                    <div class="filter-effect">
+                        <span class="filter-piece">{{ item.start_num + loop.index0 }}件：</span>{{ line|safe }}
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div class="filter-footer">
+        {% if truncated %}
+        <span class="filter-warning">共命中 {{ total }} 个，仅显示前 {{ items|length }} 个，请输入更精确的属性名。</span><br>
+        {% endif %}
+        <span>◈ ISAC 战术分析 · 属性反查基于套装加成表 ◈</span>
+    </div>
+</div>
+</body>
+</html>
