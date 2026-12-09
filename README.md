@@ -2,6 +2,7 @@
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-插件-blue?style=flat&logo=github)](https://github.com/AstrBotDevs/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat&logo=python)](https://www.python.org/)
+[![License](https://img.shields.io/badge/License-AGPL--3.0-blue?style=flat&logo=gnu)](https://www.gnu.org/licenses/agpl-3.0.html)
 
 > 为 AstrBot 提供《全境封锁2》国际服玩家数据、装备、天赋、周商等查询功能，支持用户名/UID 查询，内置智能搜索建议。
 
@@ -104,6 +105,7 @@ astrbot_plugin_TheDivision2/
 │   ├── weapon_card.html
 │   └── weekly_report.html
 ├── .gitignore
+├── LICENSE                      # AGPL-3.0 许可证
 ├── README.md
 ├── _conf_schema.json            # 插件配置定义
 ├── attribute_aliases.json       # 属性别名映射（危房 → 危害防护）
@@ -145,3 +147,13 @@ astrbot_plugin_TheDivision2/
 ## 💬 交流反馈
 
 - GitHub Issues: [提交问题](https://github.com/MuFen-mker/astrbot_plugin_TheDivision2/issues)
+
+---
+
+## 📄 许可证
+
+本项目采用 [GNU Affero General Public License v3.0](LICENSE) 授权。
+
+Copyright (C) 2026 MuFen-mker
+
+这意味着你可以自由使用、修改和分发本插件，但**如果你修改后通过网络提供服务**（例如部署为公开的 AstrBot 实例），你必须以同样的 AGPL-3.0 协议公开你的修改源码。详见 [LICENSE](LICENSE) 全文。
