@@ -390,42 +390,64 @@ class TheDivision2Plugin(Star):
             return {}
         return self.weapon_attributes_map
 
+    @staticmethod
+    def _talent_type_matches(type_value, name):
+        """talent.type 逐行匹配：整行等于 name，或 name 后紧跟括号后缀
+
+        type 可能是多装备共用的换行分隔值（如「钻头（突击步枪）\\n蟋蟀（轻机枪）」），
+        因此必须逐行比对。要求括号紧邻，可避免「尖兵」误命中「尖兵背包」。
+        """
+        for part in (type_value or '').split('\n'):
+            part = part.strip()
+            if not part:
+                continue
+            if part == name or part.startswith(name + '（') or part.startswith(name + '('):
+                return True
+        return False
+
+    async def _query_talents_by_owner(self, conn, name):
+        """按归属名查天赋：整列精确 → 逐行前缀 → name_zh 精确
+
+        替代原先的 LIKE '%name%' 模糊匹配，消除「装备名是另一装备名前缀」
+        造成的天赋串号（如 /装备 尖兵 误显示背包天赋「荣誉点」）。
+        """
+        columns = "name_zh, name_en, `icon path`, type, description"
+        name = (name or '').strip()
+        if not name:
+            return []
+
+        cursor = await conn.execute(
+            f"SELECT {columns} FROM talent WHERE TRIM(type) = ?", (name,)
+        )
+        rows = await cursor.fetchall()
+        if rows:
+            return rows
+
+        cursor = await conn.execute(f"SELECT {columns} FROM talent")
+        rows = [r for r in await cursor.fetchall() if self._talent_type_matches(r['type'], name)]
+        if rows:
+            return rows
+
+        cursor = await conn.execute(
+            f"SELECT {columns} FROM talent WHERE TRIM(name_zh) = ?", (name,)
+        )
+        return await cursor.fetchall()
+
     async def get_talents_by_weapon_name(self, weapon_name: str):
-        """根据武器名称获取天赋，优先精确匹配，否则模糊匹配"""
+        """根据武器名称获取天赋"""
         db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
         talents = []
         async with aiosqlite.connect(db_path) as conn:
             conn.row_factory = aiosqlite.Row
-            # 先精确匹配
-            cursor = await conn.execute(
-                "SELECT name_zh, name_en, `icon path`, type, description FROM talent WHERE type = ?",
-                (weapon_name,)
-            )
-            rows = await cursor.fetchall()
-            if rows:
-                for row in rows:
-                    talents.append({
-                        'name_zh': row['name_zh'],
-                        'name_en': row['name_en'],
-                        'icon_path': row['icon path'],
-                        'type': row['type'],
-                        'description': self.format_description(row['description'])
-                    })
-            else:
-                # 精确匹配无结果，使用模糊匹配
-                cursor = await conn.execute(
-                    "SELECT name_zh, name_en, `icon path`, type, description FROM talent WHERE type LIKE ?",
-                    (f'%{weapon_name}%',)
-                )
-                rows = await cursor.fetchall()
-                for row in rows:
-                    talents.append({
-                        'name_zh': row['name_zh'],
-                        'name_en': row['name_en'],
-                        'icon_path': row['icon path'],
-                        'type': row['type'],
-                        'description': self.format_description(row['description'])
-                    })
+            rows = await self._query_talents_by_owner(conn, weapon_name)
+        for row in rows:
+            talents.append({
+                'name_zh': row['name_zh'],
+                'name_en': row['name_en'],
+                'icon_path': row['icon path'],
+                'type': row['type'],
+                'description': self.format_description(row['description'])
+            })
         return talents
     
     #品牌查询方法
@@ -1777,33 +1799,9 @@ class TheDivision2Plugin(Star):
                         'named': ar['named']
                     }
 
-                # 3. 查询天赋（type 精确校正 → type 模糊匹配 → name_zh 直接匹配）
+                # 3. 查询天赋（整列精确 → 逐行前缀 → name_zh 精确）
                 if gear.get('talent') == 'TRUE':
-                    gear_name_clean = gear["name_zh"].strip()
-                    rows = []
-
-                    # 第 1 级：type 精确校正
-                    cursor = await conn.execute(
-                        "SELECT name_zh, name_en, `icon path`, type, description FROM talent WHERE TRIM(type) = ?",
-                        (gear_name_clean,)
-                    )
-                    rows = await cursor.fetchall()
-
-                    # 第 2 级：type 模糊匹配（兜底隐藏空格、变体）
-                    if not rows:
-                        cursor = await conn.execute(
-                            "SELECT name_zh, name_en, `icon path`, type, description FROM talent WHERE type LIKE ?",
-                            (f'%{gear_name_clean}%',)
-                        )
-                        rows = await cursor.fetchall()
-
-                    # 第 3 级：name_zh 直接匹配（兼容数据不规范的情况）
-                    if not rows:
-                        cursor = await conn.execute(
-                            "SELECT name_zh, name_en, `icon path`, type, description FROM talent WHERE name_zh = ?",
-                            (gear_name_clean,)
-                        )
-                        rows = await cursor.fetchall()
+                    rows = await self._query_talents_by_owner(conn, gear["name_zh"])
 
                     for t_row in rows:
                         talents.append({
