@@ -282,13 +282,13 @@
                     <td class="location-cell">{{ item.location }}</td>
                     <td>
                         <div class="loot-cell">
+                            {% if item.recommended %}<span class="recommend-badge">推荐</span>{% endif %}
                             <div class="loot-icon">
                                 <img src="https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/Main%20icons/{{ item.icon|urlencode }}.png"
                                      alt="{{ item.loot }}"
                                      onerror="this.style.display='none'">
                             </div>
                             <span class="loot-name">{{ item.loot }}</span>
-                            {% if item.recommended %}<span class="recommend-badge">推荐</span>{% endif %}
                         </div>
                     </td>
                 </tr>
