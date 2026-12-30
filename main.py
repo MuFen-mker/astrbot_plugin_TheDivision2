@@ -39,6 +39,7 @@ class TheDivision2Plugin(Star):
             "weekly_report": "templates/weekly_report.html",
             "daily_rotation": "templates/daily_rotation.html",
             "equipment_filter_card": "templates/equipment_filter_card.html",
+            "global_target_loot": "templates/global_target_loot.html",
         }
         for name, path in template_files.items():
             full_path = os.path.join(os.path.dirname(__file__), path)
@@ -64,6 +65,7 @@ class TheDivision2Plugin(Star):
         self.activity_cache = self._load_activity_cache_sync()
         self.translations_cache = self._load_translations_cache_sync()
         self.equipment_group_cache = self._load_equipment_group_cache_sync()
+        self.weapon_name_cache = self._load_weapon_name_cache_sync()
 
         # ---------- 性能优化：属性加成反查索引 ----------
         self.attribute_aliases = self._load_attribute_aliases_sync()
@@ -657,6 +659,23 @@ class TheDivision2Plugin(Star):
         finally:
             conn.close()
 
+    def _load_weapon_name_cache_sync(self):
+        """同步加载 weapon 表 name_en -> name_zh，用于目标掉落翻译"""
+        import sqlite3
+        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        if not os.path.exists(db_path):
+            return {}
+        conn = sqlite3.connect(db_path)
+        try:
+            cursor = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='weapon'")
+            if not cursor.fetchone():
+                return {}
+            cursor = conn.execute("SELECT name_en, name_zh FROM weapon")
+            rows = cursor.fetchall()
+            return {row[0]: row[1] for row in rows if row[0] and row[1]}
+        finally:
+            conn.close()
+
     def _load_attribute_aliases_sync(self):
         """同步加载属性别名映射 (别名 -> 标准属性名)"""
         alias_path = os.path.join(os.path.dirname(__file__), "attribute_aliases.json")
@@ -774,6 +793,52 @@ class TheDivision2Plugin(Star):
             })
         items.sort(key=lambda it: (it["type"] != "品牌", int(it["id"]) if it["id"].isdigit() else 0))
         return items
+
+    # ==================== 每日图片缓存与时间转换 ====================
+    def _get_daily_cache_paths(self, cache_name):
+        """返回缓存图片与日期文件路径（与 /恶化 共用缓存目录）"""
+        cache_dir = Path(get_astrbot_data_path()) / "plugin_data" / self.plugin_dir_name / "cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        return cache_dir / f"{cache_name}.jpg", cache_dir / f"{cache_name}.date"
+
+    def _check_daily_cache(self, cache_file, cache_date_file):
+        """与 /恶化 相同的缓存判定：当天缓存直接用；16:00 前旧缓存也先用"""
+        today_str = time.strftime("%Y-%m-%d", time.localtime())
+        is_after_4pm = time.localtime().tm_hour >= 16
+        use_cache = False
+        if cache_file.exists():
+            cached_date = cache_date_file.read_text(encoding="utf-8").strip() if cache_date_file.exists() else ""
+            if cached_date == today_str:
+                use_cache = True
+            elif not is_after_4pm:
+                # 下午4点前，即使缓存是旧数据也先用着，避免频繁请求
+                use_cache = True
+        return use_cache, today_str
+
+    async def _save_image_cache(self, img_url, cache_file, cache_date_file, today_str, label):
+        """下载渲染图并写入缓存；成功返回 True，失败返回 False"""
+        try:
+            async with self.session.get(img_url) as resp:
+                if resp.status == 200:
+                    with open(cache_file, "wb") as f:
+                        f.write(await resp.read())
+                    cache_date_file.write_text(today_str, encoding="utf-8")
+                    logger.info(f"{label}已缓存 (日期: {today_str})")
+                    return True
+                logger.error(f"下载图片失败，状态码：{resp.status}")
+        except Exception as e:
+            logger.error(f"下载图片异常: {e}")
+        return False
+
+    @staticmethod
+    def _to_utc8(raw, source_tz, fmt="%Y-%m-%d %H:%M"):
+        """把数据源时间（指定时区）转换为东八区显示，失败时保留原文"""
+        try:
+            from zoneinfo import ZoneInfo
+            dt = datetime.strptime(raw, fmt).replace(tzinfo=ZoneInfo(source_tz))
+            return dt.astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M")
+        except Exception:
+            return raw
 
     @filter.command("数据查询")
     async def on_query(self, event: AstrMessageEvent, username: str = None, platform_arg: str = None):
@@ -1898,24 +1963,10 @@ class TheDivision2Plugin(Star):
 
     @filter.command("恶化")
     async def daily_rotation(self, event: AstrMessageEvent):
-        cache_dir = Path(get_astrbot_data_path()) / "plugin_data" / self.plugin_dir_name / "cache"
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        cache_file = cache_dir / "daily_rotation.jpg"
-        cache_date_file = cache_dir / "daily_rotation.date"
-
-        today_str = time.strftime("%Y-%m-%d", time.localtime())
-        is_after_4pm = time.localtime().tm_hour >= 16
+        cache_file, cache_date_file = self._get_daily_cache_paths("daily_rotation")
+        use_cache, today_str = self._check_daily_cache(cache_file, cache_date_file)
 
         # ---------- 1. 判断是否使用缓存 ----------
-        use_cache = False
-        if cache_file.exists():
-            cached_date = cache_date_file.read_text(encoding="utf-8").strip() if cache_date_file.exists() else ""
-            if cached_date == today_str:
-                use_cache = True
-            elif not is_after_4pm:
-                # 下午4点前，即使缓存是旧数据也先用着，避免频繁请求
-                use_cache = True
-
         if use_cache:
             logger.info("使用缓存的恶化任务图片")
             yield event.image_result(str(cache_file))
@@ -1961,15 +2012,8 @@ class TheDivision2Plugin(Star):
                 continue
             elif line.startswith("Last updated:"):
                 raw = line.replace("Last updated:", "").strip()
-                try:
-                    from zoneinfo import ZoneInfo
-                    # 数据源为欧洲中部时间（自动处理夏令时/冬令时）
-                    dt = datetime.strptime(raw, "%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo("Europe/Paris"))
-                    # 转换为东八区
-                    dt_utc8 = dt.astimezone(ZoneInfo("Asia/Shanghai"))
-                    last_updated = dt_utc8.strftime("%Y-%m-%d %H:%M")
-                except Exception:
-                    last_updated = raw
+                # 数据源为欧洲中部时间（自动处理夏令时/冬令时），转换为东八区
+                last_updated = self._to_utc8(raw, "Europe/Paris", "%Y-%m-%d %H:%M")
                 continue
             elif line.startswith("Source:"):
                 source = line.replace("Source:", "").strip()
@@ -2038,28 +2082,277 @@ class TheDivision2Plugin(Star):
         # ---------- 5. 决定是否缓存 ----------
         if date_from_data == today_str:
             # 数据是今天的，写入缓存
-            try:
-                async with self.session.get(img_url) as resp:
-                    if resp.status == 200:
-                        with open(cache_file, "wb") as f:
-                            f.write(await resp.read())
-                        cache_date_file.write_text(today_str, encoding="utf-8")
-                        logger.info(f"恶化任务图片已缓存 (日期: {today_str})")
-                    else:
-                        logger.error(f"下载图片失败，状态码：{resp.status}")
-                        yield event.image_result(img_url)
-                        return
-            except Exception as e:
-                logger.error(f"下载图片异常: {e}")
+            if await self._save_image_cache(img_url, cache_file, cache_date_file, today_str, "恶化任务图片"):
+                yield event.image_result(str(cache_file))
+            else:
                 yield event.image_result(img_url)
-                return
-            yield event.image_result(str(cache_file))
         else:
             # 数据不是今天的，不缓存，直接返回远端图片
             logger.info(f"数据日期 {date_from_data} 未更新 {today_str}")
             yield event.image_result(img_url)
 
     
+    @filter.command("每日掉落")
+    async def daily_global_loot(self, event: AstrMessageEvent):
+        """获取每日全局目标掉落长图（缓存策略同 /恶化）"""
+        cache_file, cache_date_file = self._get_daily_cache_paths("global_target_loot")
+        use_cache, today_str = self._check_daily_cache(cache_file, cache_date_file)
+
+        # ---------- 1. 判断是否使用缓存 ----------
+        if use_cache:
+            logger.info("使用缓存的每日掉落图片")
+            yield event.image_result(str(cache_file))
+            return
+        logger.info("每日掉落缓存未命中，重新获取数据")
+
+        # ---------- 2. 获取远程数据 ----------
+        url = "https://prototrack.gg/target-loot/global-target-loot-current.txt"
+        try:
+            async with self.session.get(url, timeout=15) as resp:
+                if resp.status != 200:
+                    yield event.plain_result(f"获取数据失败，状态码：{resp.status}")
+                    return
+                text = await resp.text()
+        except Exception as e:
+            logger.error(f"请求异常：{e}")
+            yield event.plain_result("网络错误，请稍后重试")
+            return
+
+        # ---------- 3. 解析与渲染 ----------
+        ctx = self.parse_global_target_loot(text)
+        if not ctx.get("regions"):
+            yield event.plain_result("未能解析到有效数据，请检查数据源")
+            return
+
+        template = self.templates.get("global_target_loot")
+        if not template:
+            yield event.plain_result("每日掉落模板未加载")
+            return
+        html = template.render(**ctx)
+
+        options = {"type": "png", "full_page": True, "scale": "css", "omit_background": True}
+        try:
+            img_url = await self.html_render(html, {}, options=options)
+        except Exception as e:
+            logger.error(f"图片渲染失败: {e}")
+            yield event.plain_result("生成图片失败，请稍后重试")
+            return
+
+        # ---------- 4. 决定是否缓存 ----------
+        date_from_data = ctx.get("date")
+        if date_from_data == today_str:
+            if await self._save_image_cache(img_url, cache_file, cache_date_file, today_str, "每日掉落图片"):
+                yield event.image_result(str(cache_file))
+            else:
+                yield event.image_result(img_url)
+        else:
+            logger.info(f"数据日期 {date_from_data} 未更新 {today_str}")
+            yield event.image_result(img_url)
+
+    # ==================== 全局目标掉落解析 ====================
+    _GLOBAL_LOOT_REGION_ZH = {
+        "Washington, D.C.": "华盛顿特区",
+        "New York": "纽约",
+        "Brooklyn": "布鲁克林",
+        "Central Park": "中央公园",
+    }
+    _GLOBAL_LOOT_SECTION_GROUP = {
+        "Strongholds": "Missions",
+        "Missions": "Missions",
+        "Main Missions": "Missions",
+        "Off-site Main Missions": "Missions",
+        "Replayable World Missions": "Missions",
+    }
+    _GLOBAL_LOOT_SECTION_ZH = {
+        "Missions": "任务",
+        "Districts": "区域",
+        "Dark Zones": "暗区",
+    }
+    _GLOBAL_LOOT_NOTE_ZH = {
+        "Central Park area: player-selected loot. The main mission rotates daily.":
+            "中央公园区域：玩家自选掉落，主线任务每日轮换。",
+    }
+    _ZERO_WIDTH_RE = re.compile(r'[\u200b-\u200d\u2060\ufeff]')
+
+    @classmethod
+    def _normalize_target_name(cls, name):
+        """目标掉落/任务名称归一化：去零宽字符、弯引号转 ASCII、压缩空白、小写、去末尾句点"""
+        s = cls._ZERO_WIDTH_RE.sub('', str(name or ''))
+        s = s.replace('’', "'").replace('‘', "'").replace('“', '"').replace('”', '"')
+        s = re.sub(r'\s+', ' ', s).strip().lower()
+        return s.rstrip('. ').strip()
+
+    @classmethod
+    def _target_name_candidates(cls, name):
+        """生成用于匹配的候选规范化名称（原形 → 去 pieces → 单数）"""
+        norm = cls._normalize_target_name(name)
+        candidates = []
+        for cand in (
+            norm,
+            norm[:-len(' pieces')].strip() if norm.endswith(' pieces') else '',
+            norm[:-1].strip() if norm.endswith('s') and not norm.endswith('ss') else '',
+        ):
+            if cand and cand not in candidates:
+                candidates.append(cand)
+        return candidates
+
+    @classmethod
+    def _normalized_name_map(cls, mapping):
+        """把 name_en -> name_zh 映射转成 规范化 name_en -> name_zh"""
+        result = {}
+        for key, value in (mapping or {}).items():
+            if not key or not value:
+                continue
+            norm = cls._normalize_target_name(key)
+            if norm and norm not in result:
+                result[norm] = value
+        return result
+
+    def _lookup_name_zh(self, name, *name_maps):
+        """在若干规范化映射中查找中文译名；未命中返回 None"""
+        for cand in self._target_name_candidates(name):
+            for name_map in name_maps:
+                value = name_map.get(cand)
+                if value:
+                    return value
+        return None
+
+    def _translate_global_loot(self, name, equipment_map, weapon_map, translations_map):
+        """掉落翻译：equipment_group / weapon 优先，translations 兜底，最后保留原名"""
+        found = self._lookup_name_zh(name, equipment_map, weapon_map)
+        if found:
+            return found
+        found = self._lookup_name_zh(name, translations_map)
+        return found or name
+
+    def _translate_global_mission(self, name, activity_map, translations_map):
+        """地点/任务翻译：activity 优先，translations 兜底，最后保留原名"""
+        found = self._lookup_name_zh(name, activity_map)
+        if found:
+            return found
+        found = self._lookup_name_zh(name, translations_map)
+        return found or name
+
+    @classmethod
+    def _split_global_loot_item(cls, raw_item, loot_lookup):
+        """拆分条目为 (地点英文名, 掉落英文名, 是否推荐)"""
+        recommended = '⭐' in raw_item
+        item = raw_item.replace('⭐', '').strip()
+        match = re.match(r'^(.*)\(([^()]+)\)\s*:\s*(.+)$', item)
+        if match:
+            return match.group(1).strip(), match.group(3).strip(), recommended
+        parts = item.split(': ')
+        if len(parts) > 1:
+            for idx in range(len(parts) - 1, 0, -1):
+                loot_candidate = ': '.join(parts[idx:]).strip()
+                if loot_lookup(loot_candidate) is not None:
+                    return ': '.join(parts[:idx]).strip(), loot_candidate, recommended
+            return parts[0].strip(), ': '.join(parts[1:]).strip(), recommended
+        return item, '', recommended
+
+    def _format_global_last_updated(self, raw):
+        """把数据源的 UTC 时间转换为东八区显示，失败时保留原文"""
+        return self._to_utc8(raw, "UTC", "%Y-%m-%d %H:%M UTC")
+
+    def parse_global_target_loot(self, raw_text):
+        """解析 ProtoTrack 每日全局目标掉落文本，返回模板上下文
+
+        仅保留四个区域（华盛顿特区 / 纽约 / 布鲁克林 / 中央公园），
+        开头的 Legendaries & CPs 汇总区跳过；⭐ 行标记 recommended=True。
+        """
+        equipment_map = self._normalized_name_map(self.equipment_group_cache)
+        weapon_map = self._normalized_name_map(self.weapon_name_cache)
+        translations_map = self._normalized_name_map(self.translations_cache)
+        activity_map = self._normalized_name_map(self.activity_cache)
+
+        def loot_lookup(name):
+            return (self._lookup_name_zh(name, equipment_map, weapon_map)
+                    or self._lookup_name_zh(name, translations_map))
+
+        context = {
+            "date": "",
+            "revision": "",
+            "maps": "",
+            "last_updated": "",
+            "source": "",
+            "regions": [],
+        }
+        current_region = None
+        current_section = None
+
+        for raw_line in str(raw_text or '').lstrip('\ufeff').splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith('===') and line.endswith('==='):
+                region_key = line.strip('= ').strip()
+                if region_key in self._GLOBAL_LOOT_REGION_ZH:
+                    region_zh = (self._lookup_name_zh(region_key, translations_map)
+                                 or self._GLOBAL_LOOT_REGION_ZH[region_key])
+                    current_region = {
+                        "name_zh": region_zh,
+                        "name_en": region_key,
+                        "note": "",
+                        "sections": [],
+                    }
+                    context["regions"].append(current_region)
+                    current_section = None
+                else:
+                    # Legendaries & CPs 等非区域分区不展示
+                    current_region = None
+                    current_section = None
+                continue
+
+            meta_match = re.match(r'^(Date|Revision|Maps|Last updated|Source):\s*(.+)$', line)
+            if meta_match:
+                key, value = meta_match.group(1), meta_match.group(2).strip()
+                if key == "Date":
+                    context["date"] = value
+                elif key == "Revision":
+                    context["revision"] = value
+                elif key == "Maps":
+                    context["maps"] = value
+                elif key == "Last updated":
+                    context["last_updated"] = self._format_global_last_updated(value)
+                elif key == "Source":
+                    context["source"] = value
+                continue
+            if line.startswith('⭐'):
+                continue
+            if current_region is None:
+                continue
+
+            if line.startswith('- '):
+                if current_section is None:
+                    continue
+                location_en, loot_en, recommended = self._split_global_loot_item(line[2:].strip(), loot_lookup)
+                loot_zh = self._translate_global_loot(loot_en, equipment_map, weapon_map, translations_map)
+                current_section["items"].append({
+                    "location": self._translate_global_mission(location_en, activity_map, translations_map),
+                    "location_en": location_en,
+                    "loot": loot_zh,
+                    "loot_en": loot_en,
+                    "icon": loot_zh,
+                    "recommended": recommended,
+                })
+            elif line.endswith(':'):
+                raw_section_key = line[:-1].strip()
+                section_key = self._GLOBAL_LOOT_SECTION_GROUP.get(raw_section_key, raw_section_key)
+                current_section = next(
+                    (sec for sec in current_region["sections"] if sec["name_en"] == section_key),
+                    None,
+                )
+                if current_section is None:
+                    section_zh = (self._GLOBAL_LOOT_SECTION_ZH.get(section_key)
+                                  or self._lookup_name_zh(section_key, translations_map)
+                                  or section_key)
+                    current_section = {"name_zh": section_zh, "name_en": section_key, "items": []}
+                    current_region["sections"].append(current_section)
+            else:
+                current_region["note"] = self._GLOBAL_LOOT_NOTE_ZH.get(line, line)
+
+        return context
+
     async def terminate(self):
     
         if hasattr(self, 'session'):
