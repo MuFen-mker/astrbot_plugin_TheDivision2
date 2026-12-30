@@ -61,7 +61,6 @@ class TheDivision2Plugin(Star):
         asyncio.create_task(self._load_weapon_attributes_map_async())
 
         # ---------- 性能优化：加载翻译缓存 ----------
-        self.translations = self._load_translations_sync()
         self.activity_cache = self._load_activity_cache_sync()
         self.translations_cache = self._load_translations_cache_sync()
         self.equipment_group_cache = self._load_equipment_group_cache_sync()
@@ -321,16 +320,6 @@ class TheDivision2Plugin(Star):
                 if len(result) >= limit:
                     break
         return result
-
-    def _load_translations_sync(self):
-        """同步加载翻译文件到内存"""
-        trans_path = os.path.join(os.path.dirname(__file__), "translations.json")
-        try:
-            with open(trans_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception as e:
-            logger.error(f"加载翻译文件失败: {e}")
-            return {}
 
     #武器查询方法
     async def get_weapon_by_name(self, weapon_name: str):
@@ -1223,309 +1212,35 @@ class TheDivision2Plugin(Star):
 
     @filter.command("周商")
     async def weekly_vendor(self, event: AstrMessageEvent):
-        # 缓存文件路径
         cache_dir = Path(get_astrbot_data_path()) / "plugin_data" / self.plugin_dir_name / "cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
         cache_file = cache_dir / "weekly_vendor.jpg"
         cache_ttl = 3600  # 1小时
 
-        # 检查缓存是否有效
         if cache_file.exists():
-            mtime = cache_file.stat().st_mtime
-            if time.time() - mtime < cache_ttl:
+            if time.time() - cache_file.stat().st_mtime < cache_ttl:
                 logger.info("使用缓存的周商图片")
                 yield event.image_result(str(cache_file))
                 return
-            else:
-                logger.info("缓存已过期，重新生成")
-        # 1. 获取原始 JSON 数据
-        url = "https://raw.githubusercontent.com/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI/refs/heads/main/all_vendors.json"
+            logger.info("缓存已过期，重新生成")
+
+        url = "https://raw.githubusercontent.com/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI/refs/heads/main/weekly_vendors.json"
         try:
             async with self.session.get(url, timeout=10) as resp:
-                    if resp.status != 200:
-                        yield event.plain_result(f"获取数据失败，状态码：{resp.status}")
-                        return
-                    data = await resp.json(content_type=None)
+                if resp.status != 200:
+                    yield event.plain_result(f"获取数据失败，状态码：{resp.status}")
+                    return
+                data = await resp.json(content_type=None)
         except Exception as e:
             logger.error(f"请求异常：{e}")
             yield event.plain_result("网络错误，请稍后重试")
             return
 
-        # 2. 加载翻译文件
-        groups = self.translations
-        if not groups:
-            yield event.plain_result("翻译文件加载失败")
-            return
-
-        # 分类映射表
-        armor_map = {}
-        weapon_map = {}
-        brand_map = {}
-        part_map = {}
-        attributes_map = {}
-        talent_map = {}
-        mods_map = {}
-        skill_map = {}
-        merchant_map = {}
-        predefined_id = {}
-        attr_max_map = {}
-
-        for group_name, items in groups.items():
-            if not isinstance(items, list):
-                continue
-            for item in items:
-                if "en" not in item or "zh" not in item:
-                    continue
-                if group_name == "armor":
-                    armor_map[item["en"]] = item["zh"]
-                elif group_name == "weapon":
-                    weapon_map[item["en"]] = item["zh"]
-                elif group_name == "brand":
-                    brand_map[item["en"]] = item["zh"]
-                elif group_name == "part":
-                    part_map[item["en"]] = item["zh"]
-                elif group_name == "attributes":
-                    attributes_map[item["en"]] = item["zh"]
-                    if "max" in item:
-                        key_clean = re.sub(r'\s+', '', item["zh"])
-                        attr_max_map[key_clean] = item["max"]
-                elif group_name == "talent":
-                    talent_map[item["en"]] = item["zh"]
-                    if "id" in item:
-                        predefined_id[item["en"]] = item["id"]
-                elif group_name == "mods":
-                    mods_map[item["en"]] = item["zh"]
-                elif group_name == "skill":
-                    skill_map[item["en"]] = item["zh"]
-                elif group_name == "merchant":
-                    merchant_map[item["en"]] = item["zh"]
-
-        USE_PREDEFINED_MAX_FOR = ["暴击机率","暴击伤害","爆头伤害","武器控制力","危害防护","爆炸抗性","装甲回复","技能加速","技能伤害","状态效果","修复技能","武器伤害","技能分阶","装甲"]
-        USE_PREDEFINED_MAX_FOR_CLEAN = [re.sub(r'\s+', '', name) for name in USE_PREDEFINED_MAX_FOR]
-
-        SPECIAL_ATTRIBUTE2_MAX = {
-            "生命值伤害": 21,
-            "暴击机率": 21,
-            "对装甲的伤害": 12,
-            "暴击伤害": 17,
-            "爆头伤害": 111,
-            "对离开掩体目标的伤害": 12
-        }
-
-        SPECIAL_ATTRIBUTE3_MAX = {
-            "生命值伤害": 10,
-            "暴击机率": 9.5,
-            "对装甲的伤害": 6,
-            "暴击伤害": 10,
-            "爆头伤害": 10,
-            "对离开掩体目标的伤害": 10
-        }
-
-        # 递归翻译函数（带分类映射）
-        def translate_value(obj, context=None, key=None):
-            if isinstance(obj, str):
-                # 根据字段名和上下文选择映射表
-                target_map = None
-                if key == 'name':
-                    if context == 'gears':
-                        target_map = armor_map
-                    elif context == 'weapons':
-                        target_map = weapon_map
-                    elif context == 'mods':
-                        target_map = mods_map
-                elif key == 'brand':
-                    target_map = brand_map
-                elif key == 'type':
-                    if context == 'mods':
-                        target_map = skill_map
-                    else:
-                        target_map = part_map
-                elif key in ('Core', 'attribute1', 'attribute2', 'attribute3', 'attributes'):
-                    target_map = attributes_map
-                elif key == 'talent':
-                    target_map = talent_map
-
-                if target_map:
-                    result = obj
-                    for en_word in sorted(target_map.keys(), key=len, reverse=True):
-                        if en_word in result:
-                            result = result.replace(en_word, target_map[en_word])
-                    return result
-                else:
-                    return obj
-            elif isinstance(obj, list):
-                return [translate_value(item, context, key) for item in obj]
-            elif isinstance(obj, dict):
-                new_dict = {}
-                current_context = context
-                for k, v in obj.items():
-                    # 更新上下文
-                    if k == 'gears':
-                        sub_context = 'gears'
-                    elif k == 'weapons':
-                        sub_context = 'weapons'
-                    elif k == 'mods':
-                        sub_context = 'mods'
-                    else:
-                        sub_context = current_context
-                    # 递归，并传递字段名 k
-                    new_dict[k] = translate_value(v, sub_context, k)
-
-                    # 处理 talent 添加 id
-                    if k == "talent":
-                        original = v
-                        translated = new_dict[k]
-                        if original in predefined_id:
-                            raw_id = predefined_id[original]
-                        elif "Perfect" in original or "Perfectly" in original:
-                            id_candidate = re.sub(r'^完美\s*', '', translated)
-                            raw_id = id_candidate if id_candidate else translated
-                        else:
-                            raw_id = translated
-                        new_dict["id"] = raw_id.replace(' ', '_')
-
-                    # 处理属性字段添加 max
-                    if k in ['Core', 'attribute1', 'attribute2', 'attribute3', 'attributes']:
-                        translated_val = new_dict[k]
-                        num_match = re.search(r'([\d,]+(?:\.\d+)?)', translated_val)
-                        if num_match:
-                            raw_num = num_match.group(1).replace(',', '')
-                            try:
-                                extracted_num = float(raw_num)
-                            except ValueError:
-                                extracted_num = 0
-                        else:
-                            extracted_num = 0
-
-                        # 提取属性名称
-                        attr_name_clean = None
-                        attr_match = re.search(r'\d+(?:\.\d+)?%\s*(.+)', translated_val)
-                        if attr_match:
-                            attr_name = attr_match.group(1).strip()
-                            attr_name_clean = re.sub(r'\s+', '', attr_name)
-                        else:
-                            name_match = re.search(r'[^\d,\s%]+(?:\s+[^\d,\s%]+)*', translated_val)
-                            if name_match:
-                                attr_name = name_match.group(0).strip()
-                                attr_name_clean = re.sub(r'\s+', '', attr_name)
-
-                        if attr_name_clean:
-                            use_predefined = False
-                            if current_context == 'gears':
-                                if attr_name_clean in USE_PREDEFINED_MAX_FOR_CLEAN:
-                                    use_predefined = True
-                            else:
-                                use_predefined = True
-
-                            if current_context == 'weapons' and k == 'attribute2':
-                                is_pistol = False
-                                if 'attribute1' in new_dict and "手枪伤害" in new_dict['attribute1']:
-                                    is_pistol = True
-                                if is_pistol:
-                                    rule_map = SPECIAL_ATTRIBUTE3_MAX
-                                else:
-                                    rule_map = SPECIAL_ATTRIBUTE2_MAX
-                                if attr_name_clean in rule_map:
-                                    value_num = max(extracted_num, rule_map[attr_name_clean])
-                                elif use_predefined and attr_name_clean in attr_max_map:
-                                    value_num = max(extracted_num, attr_max_map[attr_name_clean])
-                                else:
-                                    value_num = extracted_num
-                            elif current_context == 'weapons' and k == 'attribute3':
-                                if attr_name_clean in SPECIAL_ATTRIBUTE3_MAX:
-                                    value_num = max(extracted_num, SPECIAL_ATTRIBUTE3_MAX[attr_name_clean])
-                                elif use_predefined and attr_name_clean in attr_max_map:
-                                    value_num = max(extracted_num, attr_max_map[attr_name_clean])
-                                else:
-                                    value_num = extracted_num
-                            else:
-                                if use_predefined and attr_name_clean in attr_max_map:
-                                    value_num = max(extracted_num, attr_max_map[attr_name_clean])
-                                else:
-                                    value_num = extracted_num
-                        else:
-                            value_num = extracted_num
-                        new_dict[f"{k}_max"] = value_num
-                return new_dict
-            else:
-                return obj
-
-        # 翻译整个数据
-        translated_data = translate_value(data)
-
-        # 提取数字和颜色的辅助函数
-        def extract_number(s):
-            match = re.search(r'([\d,]+(?:\.\d+)?)', s)
-            if match:
-                return float(match.group(1).replace(',', ''))
-            return 0
-
-        def get_attribute_color(attr_str):
-            if any(kw in attr_str for kw in ['装甲回复', '危害防护', '爆炸抗性', '生命值']):
-                return '#289eff'
-            elif any(kw in attr_str for kw in ['爆头伤害', '暴击机率', '暴击伤害', '生命值伤害', '对装甲的伤害', '对离开掩体目标的伤害', '武器伤害', '手枪伤害', '武器控制力', '准确度', '稳定度', '弹药容量']):
-                return '#ff4242'
-            elif any(kw in attr_str for kw in ['技能加速', '技能伤害', '修复技能', '技能持续时间']):
-                return '#f6ff42'
-            else:
-                return '#fba000'
-
-        # 预处理数据（添加数值、颜色等）
-        for vendor_data in translated_data.values():
-            # 护甲
-            for gear in vendor_data.get('gears', []):
-                gear['Core_value'] = extract_number(gear['Core'])
-                if '装甲' in gear['Core']:
-                    gear['gradient_color'] = '#289eff'
-                    gear['Core_color'] = '#289eff'
-                elif '武器伤害' in gear['Core']:
-                    gear['gradient_color'] = '#ff2e2e'
-                    gear['Core_color'] = '#ff2e2e'
-                elif '技能分阶' in gear['Core']:
-                    gear['gradient_color'] = '#f18600'
-                    gear['Core_color'] = '#f18600'
-                else:
-                    gear['gradient_color'] = '#289eff'
-                    gear['Core_color'] = '#289eff'
-
-                if gear.get('attribute1') and gear['attribute1'] != '-':
-                    gear['attribute1_value'] = extract_number(gear['attribute1'])
-                    gear['attribute1_color'] = get_attribute_color(gear['attribute1'])
-                if gear.get('attribute2') and gear['attribute2'] != '-':
-                    gear['attribute2_value'] = extract_number(gear['attribute2'])
-                    gear['attribute2_color'] = get_attribute_color(gear['attribute2'])
-
-            # 武器
-            for weapon in vendor_data.get('weapons', []):
-                for attr in ['attribute1', 'attribute2', 'attribute3']:
-                    if weapon.get(attr) and weapon[attr] != '-':
-                        weapon[f'{attr}_value'] = extract_number(weapon[attr])
-
-            # 模组
-            for mod in vendor_data.get('mods', []):
-                if mod.get('type') == '护甲模组':
-                    mod['attributes_value'] = extract_number(mod['attributes'])
-                    mod['attributes_color'] = get_attribute_color(mod['attributes'])
-                    if '攻击协定' in mod['name']:
-                        mod['gradient_color'] = '#770000'
-                        mod['icon_prefix'] = '攻击协定'
-                    elif '防御协定' in mod['name']:
-                        mod['gradient_color'] = '#003f73'
-                        mod['icon_prefix'] = '防御协定'
-                    elif '性能协定' in mod['name']:
-                        mod['gradient_color'] = '#ab5f00'
-                        mod['icon_prefix'] = '性能协定'
-                    else:
-                        mod['gradient_color'] = '#fba000'
-                        # 仓库暂无「护甲模组」图标，退回已存在的通用改造模块图标
-                        mod['icon_prefix'] = '装备系统改造模块'
-
-        # 加载模板并渲染
         template = self.templates.get("weekly_report")
         if not template:
             yield event.plain_result("周商模板未加载")
             return
-        html = template.render(data=translated_data, vendor_name_map=merchant_map)
+        html = template.render(data=data)
 
         options = {
             "type": "jpeg",
@@ -1533,29 +1248,25 @@ class TheDivision2Plugin(Star):
             "device_scale_factor": 1,
         }
         try:
-            img_url = await self.html_render(html, {},options=options)  # 可加 options
+            img_url = await self.html_render(html, {}, options=options)
         except Exception as e:
             logger.error(f"图片渲染失败: {e}")
             yield event.plain_result("生成图片失败，请稍后重试")
             return
 
-        # 下载图片到缓存文件
         try:
             async with self.session.get(img_url) as resp:
-                    if resp.status == 200:
-                        with open(cache_file, "wb") as f:
-                            f.write(await resp.read())
-                        logger.info(f"图片已缓存到 {cache_file}")
-                    else:
-                        logger.error(f"下载图片失败，状态码：{resp.status}")
-                        yield event.plain_result("图片下载失败，请稍后重试")
-                        return
+                if resp.status != 200:
+                    logger.error(f"下载图片失败，状态码：{resp.status}")
+                    yield event.plain_result("图片下载失败，请稍后重试")
+                    return
+                cache_file.write_bytes(await resp.read())
+                logger.info(f"图片已缓存到 {cache_file}")
         except Exception as e:
             logger.error(f"下载图片异常: {e}")
             yield event.plain_result("图片下载失败，请稍后重试")
             return
 
-        # 发送本地缓存图片
         yield event.image_result(str(cache_file))
 
     @filter.command("天赋")

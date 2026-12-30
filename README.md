@@ -14,7 +14,7 @@
 - **天赋查询**：支持模糊搜索，输入不完整或相似名称时自动推荐。
 - **武器/装备/套装查询**：支持别名及模糊搜索，可快速找到所需道具。
 - **属性加成反查**：按套装加成（如危害防护）反查所有品牌/装备组，支持别名与模糊建议。
-- **周商信息**：自动获取每周商人商品列表，并生成长图分享。
+- **周商信息**：数据来自 ProtoTrack.gg 公开接口，由 DataAPI 仓库每周自动抓取并翻译，插件生成长图分享。
 - **智能搜索建议**：输入不准确或部分关键词时，系统会基于相似度推荐可能的目标。
 - **多平台支持**：QQ、OneBot 等 AstrBot 支持的平台均可使用。
 
@@ -114,7 +114,7 @@ astrbot_plugin_TheDivision2/
 ├── metadata.yaml                # 插件元信息
 ├── requirements.txt             # 依赖清单
 ├── ubi_api_client.py            # 育碧 API 客户端
-└── translations.json            # 周商翻译映射
+└── translations.json            # 旧版周商翻译映射（保留，插件已不再读取）
 ```
 
 ---
@@ -136,7 +136,7 @@ astrbot_plugin_TheDivision2/
 
 ## 🙏 致谢
 
-* 数据来源：[育碧](https://www.ubisoft.com/)
+* 数据来源：[育碧](https://www.ubisoft.com/)、[ProtoTrack.gg](https://prototrack.gg/)（周商数据）
 * 数据查询后端：[alexanderthegreat96/ubi-go: Ubisoft Connect API Wrapper](https://github.com/alexanderthegreat96/ubi-go)
 * 部分数据整理自社区玩家及 [Division 2 Gear Spreadsheet](https://docs.google.com/spreadsheets/d/1nrPBmOrtpkEW1j5fbcRT7L-AXgsGOqMqxXoVtopsiGM/edit?usp=sharing) ， [ProtoTrack · Escalation Target Loot](https://prototrack.gg/target-loot/target-loot.php)
 * 感谢 AstrBot 提供的机器人框架支持
