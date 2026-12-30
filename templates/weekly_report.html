@@ -1,322 +1,731 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
+    <title>ISAC · 周商简报</title>
     <style>
-        @font-face {
-            font-family: 'fzcy';
-            src: url('https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/font.ttf') format('truetype');
-            font-weight: normal;
-            font-style: normal;
-        }
-        * { box-sizing: border-box; }
-        body {
-            background-color: rgb(41, 41, 41);
-            font-family: 'fzcy', sans-serif;
-            width: 1600px;
-            height: auto;
+        * {
             margin: 0;
             padding: 0;
+            box-sizing: border-box;
         }
-        .title {
+
+        :root {
+            --isac-orange: #ff8500;
+            --bg-dark: rgba(12, 12, 18, 0.94);
+            --border-glow: rgba(255, 133, 0, 0.4);
+            --text-primary: #ffffff;
+            --text-dim: rgba(255, 255, 255, 0.7);
+            --panel-bg: rgba(20, 20, 28, 0.75);
+            --gold: #ffcc00;
+            --green: #a0ffa0;
+            --card-border: #2d4054;
+            --muted: #9fb0c3;
+        }
+
+        html {
+            background-color: #0a0a0f;
+            background-image:
+                radial-gradient(circle at 30% 12%, rgba(255, 133, 0, 0.12) 0%, transparent 70%),
+                linear-gradient(0deg, transparent 0px, transparent 31px, rgba(255, 133, 0, 0.08) 32px, transparent 33px),
+                linear-gradient(90deg, transparent 0px, transparent 31px, rgba(255, 133, 0, 0.08) 32px, transparent 33px);
+            background-size: auto, 100% 64px, 64px 100%;
+            background-repeat: no-repeat, repeat, repeat;
+        }
+
+        body {
             position: relative;
-            width: 100%;
-            height: auto;
-            padding: 30px 0 35px;
-            background-image: url(https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/other/vendortitle.jpg);
-            background-size: cover;
-            background-position: center;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            color: #1e1e1e;
-            text-align: center;
-            border-radius: 10px;
+            width: 2000px;
+            margin: 0 auto;
+            padding: 32px 40px 38px;
+            background: transparent;
+            font-family: 'Segoe UI', 'Orbitron', 'Rajdhani', 'Roboto', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+            color: var(--text-primary);
         }
-        .title::before {
-            content: '';
+
+        .scanline {
             position: absolute;
             top: 0;
             left: 0;
-            right: 0;
-            bottom: 0;
-            background: linear-gradient(to bottom, rgba(255, 255, 255, 0.226), rgba(255, 255, 255, 0.801));
-            z-index: 1;
-            border-radius: 10px;
-        }
-        .title > * { position: relative; z-index: 2; }
-        .title > img { width: 42%; height: auto; margin-top: 10px; }
-        .title > span { font-size: 80px; color: #e96e16; line-height: 1.15; }
-        .title .source {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 8px;
-            margin-top: 6px;
-            font-size: 22px;
-            color: #1e1e1e;
-        }
-        .title .source .source-badge {
-            background-color: #656464;
-            color: #ffffff;
-            border-radius: 5px;
-            padding: 1px 8px;
-            font-size: 20px;
-        }
-        .title .meta { margin-top: 4px; font-size: 18px; color: #3a3a3a; }
-        .vendorlist {
-            width: 1600px;
-            height: auto;
-            margin: 30px 0;
-            background-color: #9f9f9f;
-            border-radius: 10px;
-            overflow: hidden;
-        }
-        .listtitle {
-            position: relative;
             width: 100%;
-            height: 300px;
-            background-size: cover;
-            background-position: center;
+            height: 100%;
+            background: linear-gradient(to bottom, transparent 50%, rgba(0, 0, 0, 0.1) 51%);
+            background-size: 100% 5px;
+            pointer-events: none;
+            opacity: 0.28;
+            z-index: 100;
+        }
+
+        /* ---------- 紧凑头部 ---------- */
+        .report-header {
+            position: relative;
             display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            color: #1e1e1e;
-            text-align: center;
-            border-radius: 10px;
-        }
-        .listtitle.no-banner {
-            background: linear-gradient(135deg, #242424 0%, #4c4c4c 48%, #1b1b1b 100%);
-        }
-        .listtitle::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background: linear-gradient(to bottom, rgb(87 87 87 / 23%), rgb(0 0 0 / 80%));
-            z-index: 1;
-            border-radius: 10px;
-        }
-        .listtitle > * { position: relative; z-index: 2; }
-        .listtitle > span { font-size: 100px; color: #ffffff; line-height: 1.1; }
-        .listtitle > small { font-size: 24px; color: #f0f0f0; letter-spacing: 2px; }
-        .contentData {
-            display: flex;
-            flex-direction: column;
-            margin-top: 6px;
-            padding: 0 20px 10px;
-            border-radius: 10px;
-        }
-        .section-title {
-            font-size: 34px;
-            color: #e96e16;
-            margin: 16px 0 10px;
-            text-shadow: 0 1px 2px #000000;
-            font-weight: bold;
-        }
-        .card-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 15px;
-            margin-bottom: 15px;
-        }
-        .card {
-            display: flex;
-            align-items: stretch;
+            align-items: flex-end;
             justify-content: space-between;
-            gap: 10px;
-            border: #ffffff solid 1px;
-            border-radius: 10px;
-            padding: 10px;
-            min-height: 112px;
+            gap: 24px;
+            padding: 13px 26px 15px 26px;
+            margin-bottom: 22px;
+            background: linear-gradient(135deg, rgba(16, 20, 28, 0.97), rgba(8, 10, 16, 0.97));
+            border: 1px solid rgba(255, 133, 0, 0.35);
+            border-left: 8px solid var(--isac-orange);
+            clip-path: polygon(0 0, 98.4% 0, 100% 22px, 100% 100%, 0 100%);
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 133, 0, 0.12) inset, 0 0 30px rgba(255, 133, 0, 0.14);
         }
-        .card-head {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            min-width: 0;
-            flex: 1;
+
+        .kicker {
+            margin-bottom: 2px;
+            font-family: 'Courier New', monospace;
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: 3px;
+            color: var(--isac-orange);
         }
-        .card-icon {
-            flex: 0 0 auto;
-            width: 58px;
-            height: 58px;
-            border-radius: 10px;
-            border: #ffffff solid 2px;
-            padding: 8px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-        .card-icon img { max-width: 100%; max-height: 100%; object-fit: contain; }
-        .card-info {
-            display: flex;
-            flex-direction: column;
-            gap: 2px;
-            min-width: 0;
-            align-items: flex-start;
-        }
-        .card-title {
-            font-size: 24px;
+
+        .report-header h1 {
+            font-size: 52px;
+            font-weight: 800;
+            line-height: 1.08;
+            letter-spacing: 2px;
             color: #ffffff;
-            line-height: 1.15;
-            overflow-wrap: anywhere;
+            text-shadow: 0 0 22px rgba(255, 133, 0, 0.22);
         }
-        .card-subtitle { font-size: 18px; color: #e8e8e8; }
-        .card-type {
-            display: inline-flex;
+
+        .report-header h1 span {
+            color: var(--isac-orange);
+        }
+
+        .meta-row {
+            display: flex;
             align-items: center;
-            gap: 6px;
-            font-size: 24px;
-            color: #ffffff;
-        }
-        .card-type img { height: 28px; width: auto; }
-        .card-lines { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 1px; }
-        .card-line { font-size: 20px; color: #ffffff; white-space: nowrap; }
-        .card-badges { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 2px; }
-        .badge {
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-top: 8px;
             font-size: 14px;
-            color: #ffffff;
-            background: rgba(0, 0, 0, 0.35);
-            border: 1px solid rgba(255, 255, 255, 0.6);
-            border-radius: 4px;
-            padding: 0 6px;
-            line-height: 20px;
-            white-space: nowrap;
+            color: #c9d4e0;
         }
-        .card-body {
+
+        .meta-item b {
+            color: #ffffff;
+            font-weight: 700;
+        }
+
+        .meta-item .source-name {
+            color: #ffcf99;
+        }
+
+        .meta-sep {
+            width: 1px;
+            height: 15px;
+            background: rgba(255, 133, 0, 0.45);
+        }
+
+        .header-side {
             display: flex;
             flex-direction: column;
             align-items: flex-end;
-            justify-content: center;
-            gap: 4px;
-            min-width: 230px;
-            max-width: 48%;
+            gap: 8px;
+            padding-bottom: 4px;
             flex: 0 0 auto;
         }
-        .card-supply .card-body { min-width: 0; }
-        .card-supply .card-icon { width: 84px; height: 60px; padding: 6px; }
-        .stat { width: 100%; max-width: 230px; }
-        .stat-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
-        .stat-label { font-size: 19px; color: #ffffff; }
-        .stat-value { font-size: 19px; color: #ffffff; white-space: nowrap; }
-        .stat-core .stat-label, .stat-core .stat-value { font-size: 21px; font-weight: bold; }
-        .progress {
-            position: relative;
-            width: 100%;
-            height: 8px;
-            margin-top: 2px;
-            background: transparent;
+
+        .header-dots {
+            display: flex;
+            gap: 8px;
         }
-        .progress-bg {
+
+        .header-dots span {
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            background: var(--isac-orange);
+            box-shadow: 0 0 8px var(--isac-orange);
+        }
+
+        .side-label {
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            line-height: 1.5;
+            letter-spacing: 2px;
+            text-align: right;
+            color: #8fa2b6;
+        }
+
+        /* ---------- 商人区块 ---------- */
+        .vendor-section {
+            position: relative;
+            margin-bottom: 20px;
+            background: var(--bg-dark);
+            border: 1px solid rgba(255, 133, 0, 0.28);
+            border-left: 6px solid var(--isac-orange);
+            clip-path: polygon(0 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%);
+            box-shadow: 0 22px 45px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 133, 0, 0.08) inset, 0 0 28px rgba(255, 133, 0, 0.12);
+            overflow: hidden;
+        }
+
+        .vendor-banner {
+            position: relative;
+            display: flex;
+            align-items: flex-end;
+            width: 100%;
+            height: 112px;
+            padding: 0 26px 12px;
+            background-size: cover;
+            background-position: center;
+            overflow: hidden;
+        }
+
+        .vendor-banner.no-banner {
+            background-color: #0d1622;
+            background-image:
+                linear-gradient(135deg, rgba(22, 34, 50, 0.98), rgba(11, 20, 31, 0.98)),
+                repeating-linear-gradient(0deg, transparent 0, transparent 31px, rgba(255, 133, 0, 0.09) 32px),
+                repeating-linear-gradient(90deg, transparent 0, transparent 31px, rgba(255, 133, 0, 0.09) 32px);
+            background-size: auto, 100% 32px, 32px 100%;
+        }
+
+        .banner-shade {
             position: absolute;
-            bottom: 0;
+            top: 0;
             left: 0;
             right: 0;
-            height: 2px;
-            background-color: #ffffff63;
+            bottom: 0;
+            background:
+                linear-gradient(90deg, rgba(5, 9, 14, 0.92) 0%, rgba(5, 9, 14, 0.62) 42%, rgba(5, 9, 14, 0.18) 100%),
+                linear-gradient(0deg, rgba(5, 9, 14, 0.86) 0%, rgba(5, 9, 14, 0) 58%);
         }
-        .progress-fill { position: absolute; top: 0; left: 0; height: 75%; border-radius: 0; }
-        .talent { display: inline-flex; align-items: center; gap: 6px; height: 32px; margin-top: 2px; }
-        .talent img { height: 100%; width: auto; }
-        .talent span { font-size: 24px; color: #ffffff; white-space: nowrap; }
-        .price { font-size: 20px; color: #ffffff; margin-top: 2px; white-space: nowrap; }
-        .price b { color: #ffe28a; }
-        .footer { text-align: center; color: #aaaaaa; font-size: 16px; padding: 8px 0 26px; }
+
+        .vendor-banner.no-banner .banner-shade {
+            background:
+                linear-gradient(90deg, rgba(5, 9, 14, 0.78) 0%, rgba(5, 9, 14, 0.42) 54%, rgba(5, 9, 14, 0.18) 100%),
+                linear-gradient(0deg, rgba(5, 9, 14, 0.8) 0%, rgba(5, 9, 14, 0) 62%);
+        }
+
+        .banner-content {
+            position: relative;
+            z-index: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            min-width: 0;
+        }
+
+        .vendor-title-line {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 0;
+            flex-wrap: wrap;
+        }
+
+        .vendor-title-line h2 {
+            font-size: 40px;
+            font-weight: 800;
+            line-height: 1.08;
+            letter-spacing: 1px;
+            color: #ffffff;
+            text-shadow: 0 2px 14px rgba(0, 0, 0, 0.85);
+        }
+
+        .region-pill {
+            display: inline-block;
+            padding: 2px 9px;
+            border: 1px solid rgba(255, 133, 0, 0.65);
+            border-radius: 4px;
+            background: rgba(10, 14, 20, 0.62);
+            color: #ffcf99;
+            font-size: 13px;
+            line-height: 1.4;
+            letter-spacing: 1px;
+            white-space: nowrap;
+        }
+
+        .vendor-subline {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            font-size: 12px;
+            color: #c3cfdb;
+            min-width: 0;
+        }
+
+        .vendor-en {
+            font-family: 'Courier New', monospace;
+            letter-spacing: 1px;
+            color: #b4c2d0;
+        }
+
+        .vendor-count {
+            color: #ffcf99;
+            white-space: nowrap;
+        }
+
+        .vendor-body {
+            padding: 10px 18px 14px;
+        }
+
+        /* ---------- 分区 ---------- */
+        .section {
+            margin-top: 9px;
+        }
+
+        .section:first-child {
+            margin-top: 2px;
+        }
+
+        .section-head {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 0 0 7px;
+        }
+
+        .section-head::before {
+            content: '';
+            width: 5px;
+            height: 20px;
+            flex: 0 0 auto;
+            background: var(--isac-orange);
+            box-shadow: 0 0 8px var(--isac-orange);
+        }
+
+        .section-title {
+            font-size: 23px;
+            font-weight: 800;
+            line-height: 1.15;
+            letter-spacing: 1.5px;
+            color: var(--isac-orange);
+            text-shadow: 0 0 12px rgba(255, 133, 0, 0.25);
+            white-space: nowrap;
+        }
+
+        .section-count {
+            font-size: 12px;
+            color: var(--muted);
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+
+        .section-line {
+            flex: 1;
+            height: 1px;
+            background: linear-gradient(90deg, rgba(255, 133, 0, 0.45), rgba(255, 133, 0, 0));
+        }
+
+        /* ---------- 三列网格 ---------- */
+        .card-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 12px 14px;
+            align-items: stretch;
+        }
+
+        /* ---------- ProtoTrack 风格物品卡 ---------- */
+        .offer-card {
+            --accent: #289eff;
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            min-width: 0;
+            padding: 11px 14px;
+            background: linear-gradient(145deg, #142030, #0b141f);
+            border: 1px solid var(--card-border);
+            border-left: 5px solid var(--accent);
+            clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%);
+            box-shadow: 0 14px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 133, 0, 0.08) inset;
+        }
+
+        .card-head {
+            display: flex;
+            align-items: flex-start;
+            gap: 9px;
+            min-width: 0;
+        }
+
+        .card-symbol {
+            flex: 0 0 auto;
+            width: 48px;
+            height: 48px;
+            padding: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            border: 1px solid rgba(255, 133, 0, 0.28);
+            border-radius: 8px;
+            background: #1f2e42;
+        }
+
+        .card-symbol img {
+            display: block;
+            width: auto;
+            height: auto;
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+        }
+
+        .offer-supply .card-symbol {
+            width: 70px;
+            height: 48px;
+            padding: 4px 6px;
+        }
+
+        .card-copy {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .card-title {
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+            font-size: 20px;
+            font-weight: 700;
+            line-height: 1.18;
+            letter-spacing: 0.3px;
+            color: #ffffff;
+            overflow-wrap: anywhere;
+        }
+
+        .card-meta {
+            font-size: 13px;
+            line-height: 1.35;
+            color: var(--muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .card-lines {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 1px 10px;
+            margin-top: 1px;
+        }
+
+        .card-line {
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            line-height: 1.35;
+            color: #ffcf99;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .card-brand-icon {
+            flex: 0 0 auto;
+            width: 34px;
+            height: 34px;
+            margin-top: 1px;
+            object-fit: contain;
+        }
+
+        .card-badges {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+            margin-top: 5px;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 0 6px;
+            border: 1px solid #765334;
+            border-radius: 4px;
+            background: #3e2c1a;
+            color: #f6bc78;
+            font-size: 11px;
+            line-height: 17px;
+            white-space: nowrap;
+        }
+
+        .badge-named {
+            color: #ffd766;
+            border-color: #8a6a24;
+            background: #3a2e12;
+        }
+
+        .badge-gearset {
+            color: #9df0a5;
+            border-color: #3f7a4c;
+            background: #17301f;
+        }
+
+        .badge-mustbuy {
+            color: #ffcf99;
+            border-color: #8a5a2a;
+            background: #3e2c1a;
+        }
+
+        .badge-expertise {
+            color: #92d9bd;
+            border-color: #387660;
+            background: #18372e;
+        }
+
+        .badge-statlibrary {
+            color: #9cc6fc;
+            border-color: #406b9e;
+            background: #1a2d48;
+        }
+
+        .card-stats {
+            margin-top: 7px;
+            border-top: 1px solid #263447;
+        }
+
+        .stat {
+            padding: 3px 0;
+            border-bottom: 1px solid rgba(38, 52, 71, 0.75);
+        }
+
+        .stat:last-child {
+            padding-bottom: 0;
+            border-bottom: none;
+        }
+
+        .stat-top {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .stat-label {
+            min-width: 0;
+            font-size: 14px;
+            line-height: 1.2;
+            color: #dbe5f0;
+            overflow-wrap: anywhere;
+        }
+
+        .stat-value {
+            font-family: 'Courier New', monospace;
+            font-size: 14px;
+            font-weight: 700;
+            line-height: 1.2;
+            color: var(--stat-color, #ffffff);
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .stat-core .stat-label {
+            color: #ffffff;
+            font-weight: 700;
+        }
+
+        .stat-core .stat-value {
+            font-size: 15px;
+        }
+
+        .stat-track {
+            height: 4px;
+            margin-top: 2px;
+            border-radius: 2px;
+            background: #273346;
+            overflow: hidden;
+        }
+
+        .stat-fill {
+            height: 100%;
+            border-radius: 2px;
+            background: var(--stat-color, #96a8bc);
+        }
+
+        .card-talent {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            margin-top: 5px;
+            font-size: 14px;
+            line-height: 1.3;
+            color: #ffffff;
+        }
+
+        .card-talent img {
+            flex: 0 0 auto;
+            width: 24px;
+            height: 24px;
+            object-fit: contain;
+        }
+
+        .card-talent span {
+            overflow-wrap: anywhere;
+        }
+
+        .card-price {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 8px;
+            margin-top: auto;
+            padding-top: 5px;
+            border-top: 1px solid #263447;
+            font-size: 13px;
+            color: var(--muted);
+        }
+
+        .price-value {
+            font-family: 'Courier New', monospace;
+            font-size: 14px;
+            font-weight: 700;
+            color: #ffd49b;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .price-cur {
+            font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
+            font-size: 11px;
+            font-weight: 400;
+            color: #cfd8e3;
+        }
+
+        .footer {
+            padding: 6px 0 2px;
+            text-align: center;
+            font-size: 13px;
+            letter-spacing: 1px;
+            color: #7f90a3;
+        }
     </style>
 </head>
 <body>
+<div class="scanline"></div>
+
 {% macro render_card(card) %}
-    {% set has_body = card.stats or card.talent or card.price_text %}
-    <div class="card card-{{ card.kind }}" style="background: linear-gradient(to right, {{ card.accent }}, rgb(69 69 69));">
-        <div class="card-head">
-            {% if card.icon %}
-            <div class="card-icon"><img src="{{ card.icon }}" alt="" onerror="this.style.display='none'"></div>
+{% set badge_classes = {'具名': 'named', '装备组': 'gearset', '必买': 'mustbuy', '专精': 'expertise', '属性库': 'statlibrary'} %}
+{% set left_icon = card.type_icon or card.icon %}
+{% set right_icon = card.icon if card.type_icon and card.icon and card.icon != card.type_icon else '' %}
+<div class="offer-card offer-{{ card.kind }}" style="--accent: {{ card.accent }};">
+    <div class="card-head">
+        {% if left_icon %}
+        <div class="card-symbol"><img src="{{ left_icon }}" alt="" onerror="this.style.display='none'"></div>
+        {% endif %}
+        <div class="card-copy">
+            <span class="card-title">{{ card.title }}</span>
+            {% if card.type_label and card.subtitle %}
+            <span class="card-meta">{{ card.type_label }} · {{ card.subtitle }}</span>
+            {% elif card.type_label %}
+            <span class="card-meta">{{ card.type_label }}</span>
+            {% elif card.subtitle %}
+            <span class="card-meta">{{ card.subtitle }}</span>
             {% endif %}
-            <div class="card-info">
-                <span class="card-title">{{ card.title }}</span>
-                {% if card.subtitle %}<span class="card-subtitle">{{ card.subtitle }}</span>{% endif %}
-                {% if card.type_label %}
-                <span class="card-type">
-                    {% if card.type_icon %}<img src="{{ card.type_icon }}" alt="" onerror="this.style.display='none'">{% endif %}
-                    {{ card.type_label }}
-                </span>
-                {% endif %}
-                {% if card.stats_line %}
-                <div class="card-lines">
-                    {% for line in card.stats_line %}<span class="card-line">{{ line }}</span>{% endfor %}
-                </div>
-                {% endif %}
-                {% if card.badges %}
-                <div class="card-badges">{% for badge in card.badges %}<span class="badge">{{ badge }}</span>{% endfor %}</div>
-                {% endif %}
+            {% if card.stats_line %}
+            <div class="card-lines">
+                {% for line in card.stats_line %}<span class="card-line">{{ line }}</span>{% endfor %}
             </div>
-        </div>
-        {% if has_body %}
-        <div class="card-body">
-            {% for stat in card.stats %}
-            <div class="stat{% if stat.is_core %} stat-core{% endif %}">
-                <div class="stat-top">
-                    <span class="stat-label">{{ stat.label }}</span>
-                    <span class="stat-value">{{ stat.value_text }}</span>
-                </div>
-                {% if stat.percent is not none %}
-                <div class="progress">
-                    <div class="progress-bg"></div>
-                    <div class="progress-fill" style="width: {{ stat.percent }}%; background-color: {{ stat.color }};"></div>
-                </div>
-                {% endif %}
-            </div>
-            {% endfor %}
-            {% if card.talent %}
-            <div class="talent">
-                {% if card.talent.icon %}<img src="{{ card.talent.icon }}" alt="" onerror="this.style.display='none'">{% endif %}
-                <span>{{ card.talent.name }}</span>
-            </div>
-            {% endif %}
-            {% if card.price_text %}
-            <div class="price">价格: <b>{{ card.price_text }}</b> {{ card.price_currency }}</div>
             {% endif %}
         </div>
+        {% if right_icon %}
+        <img class="card-brand-icon" src="{{ right_icon }}" alt="" onerror="this.style.display='none'">
         {% endif %}
     </div>
+    {% if card.badges %}
+    <div class="card-badges">
+        {% for badge in card.badges %}<span class="badge badge-{{ badge_classes.get(badge, 'default') }}">{{ badge }}</span>{% endfor %}
+    </div>
+    {% endif %}
+    {% if card.stats %}
+    <div class="card-stats">
+        {% for stat in card.stats %}
+        <div class="stat{% if stat.is_core %} stat-core{% endif %}" style="--stat-color: {{ stat.color }};">
+            <div class="stat-top">
+                <span class="stat-label">{{ stat.label }}</span>
+                <span class="stat-value">{{ stat.value_text }}</span>
+            </div>
+            {% if stat.percent is not none %}
+            <div class="stat-track"><div class="stat-fill" style="width: {{ stat.percent }}%;"></div></div>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% if card.talent %}
+    <div class="card-talent">
+        {% if card.talent.icon %}<img src="{{ card.talent.icon }}" alt="" onerror="this.style.display='none'">{% endif %}
+        <span>{{ card.talent.name }}</span>
+    </div>
+    {% endif %}
+    {% if card.price_text %}
+    <div class="card-price">
+        <span>价格</span>
+        <span class="price-value">{{ card.price_text }} <span class="price-cur">{{ card.price_currency }}</span></span>
+    </div>
+    {% endif %}
+</div>
 {% endmacro %}
 
-    <div class="title">
-        <img src="https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/other/thedivision2.png" alt="">
-        <span>全境封锁2周商简报</span>
-        <div class="source">
-            <span>数据来源</span>
-            <span class="source-badge">ProtoTrack.gg</span>
-        </div>
-        <div class="meta">周次 {{ data.meta.week }} · 更新 {{ data.meta.updated_at }}</div>
-    </div>
-
-    {% for vendor in data.vendors %}
-    <div class="vendorlist">
-        <div class="listtitle{% if not vendor.banner %} no-banner{% endif %}"{% if vendor.banner %} style="background-image: url('https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/other/{{ vendor.banner|urlencode }}.png');"{% endif %}>
-            <span>{{ vendor.name }}</span>
-            {% if vendor.region %}<small>{{ vendor.region }}</small>{% endif %}
-        </div>
-        <div class="contentData">
-            {% for section in vendor.sections %}
-            <div class="section">
-                <div class="section-title">{{ section.title }}</div>
-                <div class="card-grid">
-                    {% for card in section.cards %}
-                    {{ render_card(card) }}
-                    {% endfor %}
-                </div>
-            </div>
-            {% endfor %}
-        </div>
-    </div>
+{% set totals = namespace(vendors=data.vendors|length, cards=0) %}
+{% for vendor in data.vendors %}
+    {% for section in vendor.sections %}
+        {% set totals.cards = totals.cards + (section.cards|length) %}
     {% endfor %}
+{% endfor %}
 
-    <div class="footer">数据来源 ProtoTrack.gg · 全境封锁2周商简报 · 周次 {{ data.meta.week }}</div>
+<header class="report-header">
+    <div class="report-header-main">
+        <div class="kicker">ISAC // WEEKLY VENDOR RESET</div>
+        <h1>全境封锁2<span>周商简报</span></h1>
+        <div class="meta-row">
+            <span class="meta-item">数据来源 <b class="source-name">ProtoTrack.gg</b></span>
+            <span class="meta-sep"></span>
+            <span class="meta-item">周次 {{ data.meta.week }}</span>
+            <span class="meta-sep"></span>
+            <span class="meta-item">更新 {{ data.meta.updated_at }}</span>
+            <span class="meta-sep"></span>
+            <span class="meta-item">{{ totals.vendors }} 位商人 · {{ totals.cards }} 件商品</span>
+        </div>
+    </div>
+    <div class="header-side">
+        <div class="header-dots"><span></span><span></span><span></span></div>
+        <div class="side-label">DIVISION 2<br>VENDOR RESET</div>
+    </div>
+</header>
+
+{% for vendor in data.vendors %}
+{% set vcount = namespace(n=0) %}
+{% for section in vendor.sections %}
+    {% set vcount.n = vcount.n + (section.cards|length) %}
+{% endfor %}
+<section class="vendor-section">
+    <div class="vendor-banner{% if not vendor.banner %} no-banner{% endif %}"{% if vendor.banner %} style="background-image: url('https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/other/{{ vendor.banner|urlencode }}.png');"{% endif %}>
+        <div class="banner-shade"></div>
+        <div class="banner-content">
+            <div class="vendor-title-line">
+                <h2>{{ vendor.name }}</h2>
+                {% if vendor.region %}<span class="region-pill">{{ vendor.region }}</span>{% endif %}
+            </div>
+            <div class="vendor-subline">
+                {% if vendor.name_en %}<span class="vendor-en">{{ vendor.name_en }}</span>{% endif %}
+                <span class="vendor-count">{{ vcount.n }} 件商品</span>
+            </div>
+        </div>
+    </div>
+    <div class="vendor-body">
+        {% for section in vendor.sections %}
+        <div class="section">
+            <div class="section-head">
+                <span class="section-title">{{ section.title }}</span>
+                <span class="section-count">{{ section.cards|length }} 件</span>
+                <span class="section-line"></span>
+            </div>
+            <div class="card-grid">
+                {% for card in section.cards %}
+                {{ render_card(card) }}
+                {% endfor %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</section>
+{% endfor %}
+
+<div class="footer">数据来源 ProtoTrack.gg · 全境封锁2周商简报 · 周次 {{ data.meta.week }}</div>
 </body>
 </html>
