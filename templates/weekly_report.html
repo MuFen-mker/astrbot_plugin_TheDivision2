@@ -401,22 +401,6 @@
             text-overflow: ellipsis;
         }
 
-        .card-lines {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 1px 10px;
-            margin-top: 1px;
-        }
-
-        .card-line {
-            font-family: 'Courier New', monospace;
-            font-size: 12px;
-            line-height: 1.35;
-            color: #ffcf99;
-            white-space: nowrap;
-            font-variant-numeric: tabular-nums;
-        }
-
         .card-brand-icon {
             flex: 0 0 auto;
             width: 34px;
@@ -537,11 +521,22 @@
             background: var(--stat-color, #96a8bc);
         }
 
+        .card-footer {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-top: auto;
+            padding-top: 5px;
+            border-top: 1px solid #263447;
+            min-height: 26px;
+        }
+
         .card-talent {
             display: flex;
             align-items: center;
-            gap: 7px;
-            margin-top: 5px;
+            gap: 6px;
+            flex: 1 1 auto;
+            min-width: 0;
             font-size: 14px;
             line-height: 1.3;
             color: #ffffff;
@@ -555,19 +550,27 @@
         }
 
         .card-talent span {
-            overflow-wrap: anywhere;
+            min-width: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .card-price {
-            display: flex;
-            align-items: baseline;
-            justify-content: space-between;
-            gap: 8px;
-            margin-top: auto;
-            padding-top: 5px;
-            border-top: 1px solid #263447;
-            font-size: 13px;
-            color: var(--muted);
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            margin-left: auto;
+            flex: 0 0 auto;
+            white-space: nowrap;
+        }
+
+        .currency-icon {
+            flex: 0 0 auto;
+            display: block;
+            width: 20px;
+            height: 20px;
+            object-fit: contain;
         }
 
         .price-value {
@@ -577,13 +580,6 @@
             color: #ffd49b;
             white-space: nowrap;
             font-variant-numeric: tabular-nums;
-        }
-
-        .price-cur {
-            font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
-            font-size: 11px;
-            font-weight: 400;
-            color: #cfd8e3;
         }
 
         .footer {
@@ -602,6 +598,8 @@
 {% set badge_classes = {'具名': 'named', '装备组': 'gearset', '必买': 'mustbuy', '专精': 'expertise', '属性库': 'statlibrary'} %}
 {% set left_icon = card.type_icon or card.icon %}
 {% set right_icon = card.icon if card.type_icon and card.icon and card.icon != card.type_icon else '' %}
+{% set price_currency = card.price_currency or '' %}
+{% set currency_icon = '暗区点数' if price_currency in ['暗区资源', '暗区点数', 'DZ Resources'] else ('倒计时征调' if price_currency in ['倒计时征用点', '倒计时征调', 'Countdown Requisition', 'Countdown Requisition Credits'] else 'E点数') %}
 <div class="offer-card offer-{{ card.kind }}" style="--accent: {{ card.accent }};">
     <div class="card-head">
         {% if left_icon %}
@@ -615,11 +613,6 @@
             <span class="card-meta">{{ card.type_label }}</span>
             {% elif card.subtitle %}
             <span class="card-meta">{{ card.subtitle }}</span>
-            {% endif %}
-            {% if card.stats_line %}
-            <div class="card-lines">
-                {% for line in card.stats_line %}<span class="card-line">{{ line }}</span>{% endfor %}
-            </div>
             {% endif %}
         </div>
         {% if right_icon %}
@@ -646,16 +639,20 @@
         {% endfor %}
     </div>
     {% endif %}
-    {% if card.talent %}
-    <div class="card-talent">
-        {% if card.talent.icon %}<img src="{{ card.talent.icon }}" alt="" onerror="this.style.display='none'">{% endif %}
-        <span>{{ card.talent.name }}</span>
-    </div>
-    {% endif %}
-    {% if card.price_text %}
-    <div class="card-price">
-        <span>价格</span>
-        <span class="price-value">{{ card.price_text }} <span class="price-cur">{{ card.price_currency }}</span></span>
+    {% if card.talent or card.price_text %}
+    <div class="card-footer">
+        {% if card.talent %}
+        <div class="card-talent">
+            {% if card.talent.icon %}<img src="{{ card.talent.icon }}" alt="" onerror="this.style.display='none'">{% endif %}
+            <span>{{ card.talent.name }}</span>
+        </div>
+        {% endif %}
+        {% if card.price_text %}
+        <div class="card-price">
+            <img class="currency-icon" src="https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/other/{{ currency_icon|urlencode }}.png" alt="" onerror="this.style.display='none'">
+            <span class="price-value">{{ card.price_text }}</span>
+        </div>
+        {% endif %}
     </div>
     {% endif %}
 </div>
