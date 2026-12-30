@@ -182,6 +182,11 @@
         .lootbox-icon {
             font-size: 1.3rem;
             width: 32px;
+            height: 32px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
             text-align: center;
         }
         .lootbox-name {
@@ -271,10 +276,17 @@
             {% for box in lootboxes %}
             <div class="lootbox-item">
                 <div class="lootbox-icon">
+                    {% if box.icon_url %}
+                    <img src="{{ box.icon_url }}"
+                        alt="{{ box.type }}"
+                        style="width:100%;height:100%;object-fit:contain;"
+                        onerror="this.style.display='none'">
+                    {% else %}
                     <img src="https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/Main%20icons/{{ box.icon }}.png" 
                         alt="{{ box.type }}"
                         style="width:100%;height:100%;object-fit:contain;"
                         onerror="this.style.display='none'">
+                    {% endif %}
                 </div>
                 <span class="lootbox-type">{{ box.type }}</span>
             </div>

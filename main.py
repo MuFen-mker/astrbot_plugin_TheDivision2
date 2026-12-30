@@ -1993,6 +1993,18 @@ class TheDivision2Plugin(Star):
     @filter.command("恶化")
     async def daily_rotation(self, event: AstrMessageEvent):
         cache_file, cache_date_file = self._get_daily_cache_paths("daily_rotation")
+        cache_ver_file = cache_file.with_suffix(".ver")
+        cache_version = "2"
+        if cache_file.exists():
+            cached_version = cache_ver_file.read_text(encoding="utf-8").strip() if cache_ver_file.exists() else ""
+            if cached_version != cache_version:
+                # 旧版缓存不含示意图条目，失效后重新拉取
+                try:
+                    cache_file.unlink()
+                    if cache_date_file.exists():
+                        cache_date_file.unlink()
+                except OSError as e:
+                    logger.warning(f"清理旧版恶化缓存失败: {e}")
         use_cache, today_str = self._check_daily_cache(cache_file, cache_date_file)
 
         # ---------- 1. 判断是否使用缓存 ----------
@@ -2023,6 +2035,10 @@ class TheDivision2Plugin(Star):
         last_updated = None
         source = None
         date_from_data = None
+        schematic_icon_urls = {
+            "talent_schematics": "https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/other/" + quote("天赋示意图") + ".png",
+            "attribute_schematics": "https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/other/" + quote("词条示意图") + ".png",
+        }
 
         for line in lines:
             line = line.strip()
@@ -2033,6 +2049,12 @@ class TheDivision2Plugin(Star):
                 continue
             elif line.startswith("Vendor Caches:"):
                 current_section = "vendor"
+                continue
+            elif line.startswith("Talent Schematics:"):
+                current_section = "talent_schematics"
+                continue
+            elif line.startswith("Attribute Schematics:"):
+                current_section = "attribute_schematics"
                 continue
             elif line.startswith("Date:"):
                 date_from_data = line.replace("Date:", "").strip()
@@ -2080,6 +2102,16 @@ class TheDivision2Plugin(Star):
                     lootboxes.append({
                         "type": translated,
                         "icon": translated,
+                        "icon_url": "",
+                    })
+            elif current_section in ("talent_schematics", "attribute_schematics") and line.startswith("- "):
+                schematic_en = line[2:].strip()
+                if schematic_en:
+                    schematic_zh = self._translate_loot(schematic_en)
+                    lootboxes.append({
+                        "type": schematic_zh,
+                        "icon": schematic_zh,
+                        "icon_url": schematic_icon_urls[current_section],
                     })
 
         if not missions and not lootboxes:
@@ -2112,6 +2144,10 @@ class TheDivision2Plugin(Star):
         if date_from_data == today_str:
             # 数据是今天的，写入缓存
             if await self._save_image_cache(img_url, cache_file, cache_date_file, today_str, "恶化任务图片"):
+                try:
+                    cache_ver_file.write_text(cache_version, encoding="utf-8")
+                except OSError as e:
+                    logger.warning(f"写入恶化缓存版本失败: {e}")
                 yield event.image_result(str(cache_file))
             else:
                 yield event.image_result(img_url)
