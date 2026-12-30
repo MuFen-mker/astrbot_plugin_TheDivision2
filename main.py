@@ -15,6 +15,30 @@ import aiosqlite
 import difflib
 from urllib.parse import quote
 
+WEEKLY_VENDORS_URL = "https://raw.githubusercontent.com/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI/refs/heads/main/weekly_vendors.json"
+WEEKLY_CACHE_RETRY_SECONDS = 1800
+WEEKLY_CACHE_META_FILENAME = "weekly_vendor_meta.json"
+
+
+def _weekly_expiry_timestamp(data):
+    """Return the UTC epoch expiry timestamp for a weekly vendor payload."""
+    meta = data.get("meta") if isinstance(data, dict) else None
+    if not isinstance(meta, dict):
+        meta = {}
+    try:
+        value = meta.get("week_end_ts")
+        if value is not None:
+            return float(value)
+    except (TypeError, ValueError):
+        pass
+    week = str(meta.get("week") or "").strip()
+    try:
+        start = datetime.strptime(week, "%Y-%m-%d").replace(tzinfo=timezone.utc).replace(hour=8, minute=0, second=0, microsecond=0)
+        return (start + timedelta(days=7)).timestamp()
+    except (TypeError, ValueError):
+        return time.time() + 3600
+
+
 class TheDivision2Plugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig = None):
         super().__init__(context)
@@ -1215,32 +1239,99 @@ class TheDivision2Plugin(Star):
         cache_dir = Path(get_astrbot_data_path()) / "plugin_data" / self.plugin_dir_name / "cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
         cache_file = cache_dir / "weekly_vendor.jpg"
-        cache_ttl = 3600  # 1小时
+        meta_file = cache_dir / WEEKLY_CACHE_META_FILENAME
+        retry_seconds = WEEKLY_CACHE_RETRY_SECONDS
 
-        if cache_file.exists():
-            if time.time() - cache_file.stat().st_mtime < cache_ttl:
-                logger.info("使用缓存的周商图片")
+        now = time.time()
+        meta = {}
+        if meta_file.exists():
+            try:
+                loaded = json.loads(meta_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    meta = loaded
+            except Exception as e:
+                logger.warning(f"读取周商缓存元数据失败: {e}")
+        cached_week = meta.get("week")
+        try:
+            expiry_value = float(meta["expires_at"]) if meta.get("expires_at") is not None else None
+        except (TypeError, ValueError):
+            expiry_value = None
+        try:
+            last_attempt_value = float(meta["last_attempt"]) if meta.get("last_attempt") is not None else None
+        except (TypeError, ValueError):
+            last_attempt_value = None
+
+        # 缓存未过期：直接返回，不请求 JSON、不渲染
+        if cache_file.exists() and expiry_value is not None and now < expiry_value:
+            logger.info("使用缓存的周商图片")
+            yield event.image_result(str(cache_file))
+            return
+
+        # 已过期：30 分钟冷却期内不重复尝试
+        if last_attempt_value is not None and 0 <= now - last_attempt_value < retry_seconds:
+            if cache_file.exists():
+                logger.info("周商缓存已过期，距离上次刷新不足30分钟，继续使用旧缓存")
                 yield event.image_result(str(cache_file))
                 return
-            logger.info("缓存已过期，重新生成")
+            yield event.plain_result("周商数据正在刷新，请稍后重试")
+            return
 
-        url = "https://raw.githubusercontent.com/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI/refs/heads/main/weekly_vendors.json"
+        # 记录本次刷新尝试时间（保留原有 week/expires_at）
+        meta = {"week": cached_week, "expires_at": expiry_value, "last_attempt": now}
         try:
-            async with self.session.get(url, timeout=10) as resp:
+            meta_file.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        except Exception as e:
+            logger.warning(f"写入周商缓存元数据失败: {e}")
+
+        # 拉取 DataAPI 的周商 JSON
+        try:
+            async with self.session.get(WEEKLY_VENDORS_URL, timeout=10) as resp:
                 if resp.status != 200:
-                    yield event.plain_result(f"获取数据失败，状态码：{resp.status}")
+                    logger.error(f"获取周商数据失败，状态码：{resp.status}")
+                    if cache_file.exists():
+                        yield event.image_result(str(cache_file))
+                    else:
+                        yield event.plain_result(f"获取数据失败，状态码：{resp.status}")
                     return
                 data = await resp.json(content_type=None)
         except Exception as e:
-            logger.error(f"请求异常：{e}")
-            yield event.plain_result("网络错误，请稍后重试")
+            logger.error(f"请求周商数据异常：{e}")
+            if cache_file.exists():
+                yield event.image_result(str(cache_file))
+            else:
+                yield event.plain_result("网络错误，请稍后重试")
+            return
+
+        meta_data = data.get("meta") if isinstance(data, dict) else None
+        if not isinstance(meta_data, dict):
+            meta_data = {}
+        new_week = str(meta_data.get("week") or "")
+        new_expiry = _weekly_expiry_timestamp(data)
+
+        # DataAPI 尚未刷新（返回的仍是已过期旧周）：保留旧图，30 分钟后再试
+        if cache_file.exists() and new_expiry <= now:
+            logger.info(f"周商数据尚未刷新（当前 week={new_week or cached_week}），30分钟后重试")
+            yield event.image_result(str(cache_file))
             return
 
         template = self.templates.get("weekly_report")
         if not template:
-            yield event.plain_result("周商模板未加载")
+            logger.error("周商模板未加载")
+            if cache_file.exists():
+                yield event.image_result(str(cache_file))
+            else:
+                yield event.plain_result("周商模板未加载")
             return
-        html = template.render(data=data)
+
+        try:
+            html = template.render(data=data)
+        except Exception as e:
+            logger.error(f"周商模板渲染失败: {e}")
+            if cache_file.exists():
+                yield event.image_result(str(cache_file))
+            else:
+                yield event.plain_result("生成图片失败，请稍后重试")
+            return
 
         options = {
             "type": "jpeg",
@@ -1251,21 +1342,37 @@ class TheDivision2Plugin(Star):
             img_url = await self.html_render(html, {}, options=options)
         except Exception as e:
             logger.error(f"图片渲染失败: {e}")
-            yield event.plain_result("生成图片失败，请稍后重试")
+            if cache_file.exists():
+                yield event.image_result(str(cache_file))
+            else:
+                yield event.plain_result("生成图片失败，请稍后重试")
             return
 
         try:
             async with self.session.get(img_url) as resp:
                 if resp.status != 200:
                     logger.error(f"下载图片失败，状态码：{resp.status}")
-                    yield event.plain_result("图片下载失败，请稍后重试")
+                    if cache_file.exists():
+                        yield event.image_result(str(cache_file))
+                    else:
+                        yield event.plain_result("图片下载失败，请稍后重试")
                     return
                 cache_file.write_bytes(await resp.read())
                 logger.info(f"图片已缓存到 {cache_file}")
         except Exception as e:
             logger.error(f"下载图片异常: {e}")
-            yield event.plain_result("图片下载失败，请稍后重试")
+            if cache_file.exists():
+                yield event.image_result(str(cache_file))
+            else:
+                yield event.plain_result("图片下载失败，请稍后重试")
             return
+
+        # 新图写入成功后再更新缓存的周次与过期时间
+        meta = {"week": new_week, "expires_at": new_expiry, "last_attempt": now}
+        try:
+            meta_file.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        except Exception as e:
+            logger.warning(f"写入周商缓存元数据失败: {e}")
 
         yield event.image_result(str(cache_file))
 

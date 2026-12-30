@@ -672,9 +672,9 @@
         <div class="meta-row">
             <span class="meta-item">数据来源 <b class="source-name">ProtoTrack.gg</b></span>
             <span class="meta-sep"></span>
-            <span class="meta-item">周次 {{ data.meta.week }}</span>
+            <span class="meta-item">周次 {{ data.meta.week_start or data.meta.week }}{% if data.meta.week_end %} ~ {{ data.meta.week_end }}（北京时间）{% endif %}</span>
             <span class="meta-sep"></span>
-            <span class="meta-item">更新 {{ data.meta.updated_at }}</span>
+            <span class="meta-item">更新 {{ data.meta.updated_at_beijing or data.meta.updated_at }}{% if data.meta.updated_at_beijing %}（北京时间）{% endif %}</span>
             <span class="meta-sep"></span>
             <span class="meta-item">{{ totals.vendors }} 位商人 · {{ totals.cards }} 件商品</span>
         </div>
