@@ -3,7 +3,7 @@ from astrbot.api.star import Context, Star
 from astrbot.api import logger, AstrBotConfig 
 from jinja2 import Template
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
 import time
@@ -832,11 +832,40 @@ class TheDivision2Plugin(Star):
 
     @staticmethod
     def _to_utc8(raw, source_tz, fmt="%Y-%m-%d %H:%M"):
-        """把数据源时间（指定时区）转换为东八区显示，失败时保留原文"""
+        """把数据源时间（指定时区）转换为东八区显示，失败时保留原文
+
+        UTC 与东八区使用固定偏移，不依赖系统 tzdata；Europe/Paris 优先使用 ZoneInfo，
+        缺失 tzdata 时按欧盟夏令时规则兜底，避免运行环境缺 tzdata 时原样显示未转换时间。
+        """
         try:
-            from zoneinfo import ZoneInfo
-            dt = datetime.strptime(raw, fmt).replace(tzinfo=ZoneInfo(source_tz))
-            return dt.astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M")
+            value = str(raw).strip()
+            parse_fmt = fmt
+            if parse_fmt.endswith(" UTC"):
+                parse_fmt = parse_fmt[:-4]
+                if value.upper().endswith(" UTC"):
+                    value = value[:-4].strip()
+            dt = datetime.strptime(value, parse_fmt)
+            utc8 = timezone(timedelta(hours=8))
+            if source_tz.upper() == "UTC":
+                tz = timezone.utc
+            elif source_tz in ("Asia/Shanghai", "UTC+8"):
+                tz = utc8
+            else:
+                try:
+                    from zoneinfo import ZoneInfo
+                    tz = ZoneInfo(source_tz)
+                except Exception:
+                    if source_tz != "Europe/Paris":
+                        raise
+                    # 欧盟夏令时：3 月最后一个周日 02:00 至 10 月最后一个周日 03:00
+                    def _last_sunday(year, month):
+                        last_day = datetime(year, month, 31)
+                        return last_day.replace(day=31 - (last_day.weekday() + 1) % 7)
+
+                    dst_start = _last_sunday(dt.year, 3).replace(hour=2)
+                    dst_end = _last_sunday(dt.year, 10).replace(hour=3)
+                    tz = timezone(timedelta(hours=2 if dst_start <= dt < dst_end else 1))
+            return dt.replace(tzinfo=tz).astimezone(utc8).strftime("%Y-%m-%d %H:%M")
         except Exception:
             return raw
 

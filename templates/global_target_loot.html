@@ -90,7 +90,7 @@
         }
         .date {
             color: var(--text-dim);
-            font-size: 0.9rem;
+            font-size: 1rem;
             font-family: 'Courier New', monospace;
         }
         .section {
@@ -104,7 +104,7 @@
             margin-bottom: 0;
         }
         .section-title {
-            font-size: 1.1rem;
+            font-size: 1.25rem;
             font-weight: bold;
             color: var(--isac-orange);
             border-left: 3px solid var(--isac-orange);
@@ -113,7 +113,7 @@
         }
         .section-title span {
             font-weight: 400;
-            font-size: 0.75rem;
+            font-size: 0.82rem;
             color: var(--text-dim);
             margin-left: 8px;
             font-family: 'Courier New', monospace;
@@ -127,16 +127,23 @@
             text-align: left;
             color: var(--isac-orange);
             font-weight: 600;
-            font-size: 0.95rem;
+            font-size: 1.1rem;
             letter-spacing: 0.5px;
             padding: 0 8px 8px 8px;
             border-bottom: 1px solid rgba(255, 133, 0, 0.3);
         }
+        .target-table th:last-child {
+            text-align: right;
+        }
         .target-table td {
-            padding: 9px 8px;
+            padding: 10px 8px;
             border-bottom: 1px solid rgba(255, 255, 255, 0.05);
             color: var(--text-primary);
+            font-size: 1.2rem;
             vertical-align: middle;
+        }
+        .target-table tr:not(.group-row) td:last-child {
+            text-align: right;
         }
         .target-table tr:last-child td {
             border-bottom: none;
@@ -144,19 +151,22 @@
         .group-row td {
             color: var(--isac-orange);
             font-weight: 600;
-            font-size: 1rem;
+            font-size: 1.18rem;
             letter-spacing: 0.5px;
-            padding: 13px 8px 7px 8px;
+            padding: 14px 8px 8px 8px;
             background: rgba(255, 133, 0, 0.07);
             border-bottom: 1px solid rgba(255, 133, 0, 0.22);
         }
         .group-row .group-en {
             font-weight: 400;
-            font-size: 0.72rem;
+            font-size: 0.8rem;
             color: var(--text-dim);
             margin-left: 8px;
             font-family: 'Courier New', monospace;
             text-transform: uppercase;
+        }
+        .target-table tr.item-row:not(.recommended):nth-child(even) td {
+            background: rgba(255, 255, 255, 0.045);
         }
         .target-table tr.recommended td {
             background: rgba(255, 133, 0, 0.18);
@@ -169,6 +179,7 @@
             align-items: center;
             gap: 12px;
             flex-wrap: wrap;
+            justify-content: flex-end;
         }
         .loot-icon {
             width: 32px;
@@ -192,6 +203,7 @@
         .loot-name {
             color: var(--gold);
             font-weight: 500;
+            font-size: 1.2rem;
         }
         .recommend-badge {
             display: inline-block;
@@ -199,7 +211,7 @@
             border-radius: 11px;
             background: var(--isac-orange);
             color: #1a0d00;
-            font-size: 0.78rem;
+            font-size: 0.85rem;
             font-weight: 700;
             letter-spacing: 0.5px;
             white-space: nowrap;
@@ -207,7 +219,7 @@
         }
         .region-note {
             margin-top: 10px;
-            font-size: 0.82rem;
+            font-size: 0.95rem;
             color: var(--text-dim);
             line-height: 1.5;
         }
@@ -266,7 +278,7 @@
                     <td colspan="2">{{ sec.name_zh }}<span class="group-en">{{ sec.name_en }}</span></td>
                 </tr>
                 {% for item in sec['items'] %}
-                <tr{% if item.recommended %} class="recommended"{% endif %}>
+                <tr class="item-row{% if item.recommended %} recommended{% endif %}">
                     <td class="location-cell">{{ item.location }}</td>
                     <td>
                         <div class="loot-cell">
