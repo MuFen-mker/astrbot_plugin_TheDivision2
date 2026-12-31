@@ -1,0 +1,58 @@
+{
+  "meta": {
+    "week": "2026-12-29",
+    "week_start": "2026-12-29 16:00",
+    "week_end": "2027-01-05 16:00",
+    "week_start_ts": 1798531200,
+    "week_end_ts": 1799136000,
+    "updated_at": "2026-12-29 08:54:22",
+    "updated_at_beijing": "2026-12-29 16:54:22",
+    "source": "ProtoTrack.gg",
+    "data_revision": "test-rev"
+  },
+  "vendors": [
+    {
+      "id": "test-vendor",
+      "name": "测试商人",
+      "name_en": "Test Vendor",
+      "region": "华盛顿特区",
+      "banner": "白宫",
+      "sections": [
+        {
+          "key": "gear",
+          "title": "护甲",
+          "cards": [
+            {
+              "kind": "gear",
+              "accent": "#f18600",
+              "title": "测试护胸",
+              "subtitle": "测试品牌",
+              "type_label": "胸甲",
+              "icon": "https://example.invalid/icon.png",
+              "type_icon": "https://example.invalid/type.png",
+              "stats_line": [],
+              "stats": [
+                {
+                  "label": "技能分阶",
+                  "value_text": "1",
+                  "percent": 100.0,
+                  "color": "#f6ff42",
+                  "is_core": true
+                }
+              ],
+              "talent": {
+                "name": "测试天赋",
+                "icon": "https://example.invalid/talent.png"
+              },
+              "badges": [
+                "具名"
+              ],
+              "price_text": "15,541",
+              "price_currency": "信用点"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,179 @@
+{
+  "Playtime": {
+    "value": "7200"
+  },
+  "LatestCommendationScore": {
+    "value": "2"
+  },
+  "SumItemsLooted": {
+    "value": "50"
+  },
+  "SumPvpKills": {
+    "value": "2"
+  },
+  "numberOfRoguePlayerKills": {
+    "value": "3"
+  },
+  "SumNpcKills": {
+    "value": "100"
+  },
+  "SumSkillKills": {
+    "value": "40"
+  },
+  "SumHeadShots": {
+    "value": "250"
+  },
+  "LatestWalletBalanceSplit.currencyName.E-Credits": {
+    "value": "5000"
+  },
+  "TotalXpOw": {
+    "value": "10"
+  },
+  "specialRoleKills.npcSpecialRole.named": {
+    "value": "11"
+  },
+  "factionDarkZoneKills.npcFaction.Blackbloc": {
+    "value": "12"
+  },
+  "factionKills.npcFaction.Blackbloc": {
+    "value": "13"
+  },
+  "factionDarkZoneKills.npcFaction.Cultists": {
+    "value": "14"
+  },
+  "factionKills.npcFaction.Cultists": {
+    "value": "15"
+  },
+  "factionDarkZoneKills.npcFaction.Militia": {
+    "value": "16"
+  },
+  "factionKills.npcFaction.Militia": {
+    "value": "17"
+  },
+  "factionKills.npcFaction.Endgame": {
+    "value": "18"
+  },
+  "TotalPlaytimeDarkzone": {
+    "value": "1800"
+  },
+  "TotalXpDz": {
+    "value": "20"
+  },
+  "LatestLevel.rankType.OrganizedPvpXP": {
+    "value": "10"
+  },
+  "TotalPlaytimeRogue": {
+    "value": "90"
+  },
+  "MaxRogueTime": {
+    "value": "30"
+  },
+  "bleedingKills": {
+    "value": "24"
+  },
+  "burningKills": {
+    "value": "25"
+  },
+  "headshotKills": {
+    "value": "26"
+  },
+  "SumHits": {
+    "value": "1000"
+  },
+  "MissionCompleted.missionName.mm01_grandhyatt.missionState.Completed": {
+    "value": "30"
+  },
+  "MissionCompleted.missionName.mm02_lincolnmemorial.missionState.Completed": {
+    "value": "31"
+  },
+  "MissionCompleted.missionName.mm03_ronaldreagan.missionState.Completed": {
+    "value": "32"
+  },
+  "MissionCompleted.missionName.mm04_worldbank.missionState.Completed": {
+    "value": "33"
+  },
+  "MissionCompleted.missionName.mm05_coldwarbunker.missionState.Completed": {
+    "value": "34"
+  },
+  "MissionCompleted.missionName.mm06_redcross.missionState.Completed": {
+    "value": "35"
+  },
+  "MissionCompleted.missionName.mm07_americanhistory.missionState.Completed": {
+    "value": "36"
+  },
+  "MissionCompleted.missionName.mm08_lenfantplaza.missionState.Completed": {
+    "value": "37"
+  },
+  "MissionCompleted.missionName.mm09_airspace.missionState.Completed": {
+    "value": "38"
+  },
+  "MissionCompleted.missionName.mm10_nasahq.missionState.Completed": {
+    "value": "39"
+  },
+  "MissionCompleted.missionName.mm11_newseum.missionState.Completed": {
+    "value": "40"
+  },
+  "MissionCompleted.missionName.mm12_verizoncenter.missionState.Completed": {
+    "value": "41"
+  },
+  "MissionCompleted.missionName.mm13_jfkcenter.missionState.Completed": {
+    "value": "42"
+  },
+  "MissionCompleted.missionName.mm14_roosevelt.missionState.Completed": {
+    "value": "43"
+  },
+  "MissionCompleted.missionName.mm15_capitol.missionState.Completed": {
+    "value": "44"
+  },
+  "MissionCompleted.missionName.mm16_tidalbasin.missionState.Completed": {
+    "value": "45"
+  },
+  "MissionCompleted.missionName.mm40_unitedmetroenergy.missionState.Completed": {
+    "value": "46"
+  },
+  "MissionCompleted.missionName.mm41_brooklynmuseum.missionState.Completed": {
+    "value": "47"
+  },
+  "MissionCompleted.missionName.mm42_armyterminal.missionState.Completed": {
+    "value": "48"
+  },
+  "SumBountyMissionsCompleted.missionState.Completed": {
+    "value": "49"
+  },
+  "MatchmakeCallForBackup.matchmakingActivity.call for backup": {
+    "value": "50"
+  },
+  "CountProjectsCompleted.projectStatus.Completed": {
+    "value": "51"
+  },
+  "weaponFamilyKills.weaponFamily.MountedWeapon": {
+    "value": "91"
+  },
+  "weaponFamilyKills.weaponFamily.Pistol": {
+    "value": "20933"
+  },
+  "weaponFactionKills.weaponFamily.SubMachinegun.npcFaction.Blackbloc": {
+    "value": "3937"
+  },
+  "weaponFactionKills.weaponFamily.SubMachinegun.npcFaction.Cultists": {
+    "value": "3726"
+  },
+  "weaponFactionKills.weaponFamily.SubMachinegun.npcFaction.Endgame": {
+    "value": "8489"
+  },
+  "weaponFactionKills.weaponFamily.SubMachinegun.npcFaction.Militia": {
+    "value": "5633"
+  },
+  "weaponFactionKills.weaponFamily.Shotgun.npcFaction.Blackbloc": {
+    "value": "13930"
+  },
+  "weaponFactionKills.weaponFamily.Shotgun.npcFaction.Cultists": {
+    "value": "7704"
+  },
+  "weaponFactionKills.weaponFamily.Shotgun.npcFaction.Endgame": {
+    "value": "17591"
+  },
+  "weaponFactionKills.weaponFamily.Shotgun.npcFaction.Militia": {
+    "value": "33204"
+  }
+}
