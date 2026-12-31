@@ -1154,8 +1154,8 @@ class TheDivision2Plugin(Star):
         SMGKills = self._get_weapon_family_kills(player_data, "SubMachinegun")
         #霰弹枪击杀
         ShotgunKills = self._get_weapon_family_kills(player_data, "Shotgun")
-        #步枪击杀
-        RifleKills = self._get_weapon_family_kills(player_data, "Rifle")
+        #架设武器击杀（ubi-go 当前无 Rifle 家族字段，使用 MountedWeapon）
+        RifleKills = self._get_weapon_family_kills(player_data, "MountedWeapon")
         #手枪击杀
         PistolKills = self._get_weapon_family_kills(player_data, "Pistol")
         #总命中数

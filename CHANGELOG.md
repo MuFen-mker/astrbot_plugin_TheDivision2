@@ -2,6 +2,12 @@
 
 本项目遵循「赛季版本 + 修订号」的命名方式，如 `Y8S3`、`Y8S3.3`、`Y8S2Fix11`。
 
+## Y8S4.1Fix12（2026-12）
+
+- **玩家统计字段复核**：用 MOTH_56 样本实测 ubi-go 后确认 stats 中不存在 `weaponFamilyKills.weaponFamily.Rifle`；原字段 `MountedWeapon`（样本值 91）对应架设武器击杀。
+- 玩家卡片将“步枪击杀”改为“架设武器击杀”，继续读取 `MountedWeapon`；统一武器家族 helper 保留，SMG/Shotgun 仍兼容按阵营求和，Pistol 读取直接值。
+- 样本中缺失的 `npckillsperiodic`、`DailySumHeadShots` 暂按既有行为显示 0，留待后续单独确认。
+
 ## Y8S4.1Fix11（2026-12）
 
 - **玩家查询健壮性**：修复步枪击杀读取 `MountedWeapon` 的疑似字段错位，统一武器家族击杀读取并兼容两种 stats 结构；玩家名/UID 查询参数改用 URL 编码；补齐 `on_query`、`talent_query` 的模板/图片渲染异常提示。
