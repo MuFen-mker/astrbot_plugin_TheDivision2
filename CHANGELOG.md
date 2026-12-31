@@ -2,6 +2,12 @@
 
 本项目遵循「赛季版本 + 修订号」的命名方式，如 `Y8S3`、`Y8S3.3`、`Y8S2Fix11`。
 
+## Y8S4.1Fix15（2026-12）
+
+- **修复插件热更新失败**：AstrBot 更新插件时只清理 `data.plugins.<插件目录>.*` 的模块缓存，而此前 `main.py` 以顶层模块名 `td2_config` / `td2_loot` / `td2_cache` 等导入，旧模块会残留在 `sys.modules` 中，导致新版 `main.py` 导入 `GLOBAL_LOOT_LEGENDARY_CACHE_NAME` 时命中旧版 `td2_config` 并报 ImportError。
+- **导入方式调整**：AstrBot 包加载时改用包内相对导入（`.td2_*`），使所有内部模块都位于插件包命名空间下，可随热更新一并清理并重新加载；独立脚本/测试直接加载 `main.py` 时保留原有顶层导入回退与兼容别名。
+- **回归测试**：新增模拟 AstrBot 包加载、旧顶层 `td2_config` 缓存污染与模块清理后重新导入的测试；修复后无需删除插件目录，重新点击更新即可恢复（重启 AstrBot 仅可作为临时绕过）。
+
 ## Y8S4.1Fix14（2026-12）
 
 - **每日掉落新增“传奇”筛选**：`/每日掉落 传奇`（别名 `/地皮 传奇`）展示数据源顶部的 `Legendaries & CPs` 分组，使用独立缓存 `global_target_loot_legendary.jpg`，不影响默认全量图与四个区域筛选。

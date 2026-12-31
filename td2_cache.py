@@ -1,7 +1,10 @@
 """每日图片缓存路径/版本与失效逻辑（Phase 2 抽取）。"""
 from pathlib import Path
 
-from td2_config import DAILY_CACHE_DEFAULT_VERSION, DAILY_CACHE_VERSIONS
+if __package__:
+    from .td2_config import DAILY_CACHE_DEFAULT_VERSION, DAILY_CACHE_VERSIONS
+else:
+    from td2_config import DAILY_CACHE_DEFAULT_VERSION, DAILY_CACHE_VERSIONS
 
 
 def daily_cache_paths(data_root, plugin_dir_name, cache_name):

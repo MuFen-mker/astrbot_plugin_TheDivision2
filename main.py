@@ -16,62 +16,119 @@ import sys
 from urllib.parse import quote
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
-if PLUGIN_DIR not in sys.path:
-    sys.path.insert(0, PLUGIN_DIR)
-
-from td2_cache import daily_cache_paths, daily_cache_version, invalidate_stale_daily_cache
-from td2_config import (
-    API_TIMEOUT,
-    FEED_TIMEOUT,
-    GLOBAL_LOOT_LEGENDARY_CACHE_NAME,
-    GLOBAL_LOOT_LEGENDARY_GROUP_ZH,
-    GLOBAL_LOOT_NOTE_ZH,
-    GLOBAL_LOOT_REGION_FILTER_ALIASES,
-    GLOBAL_LOOT_REGION_SLUGS,
-    GLOBAL_LOOT_REGION_ZH,
-    GLOBAL_LOOT_SECTION_GROUP,
-    GLOBAL_LOOT_SECTION_ZH,
-    IMAGE_DOWNLOAD_TIMEOUT,
-    PLATFORM_ALIASES,
-    PLATFORM_GAME_IDS,
-    PNG_RENDER_OPTIONS,
-    PROTOTRACK_GLOBAL_LOOT_URL,
-    PROTOTRACK_ROTATION_URL,
-    TEMPLATE_FILES,
-    WEEKLY_CACHE_META_FILENAME,
-    WEEKLY_CACHE_RETRY_SECONDS,
-    WEEKLY_JSON_TIMEOUT,
-    WEEKLY_RENDER_OPTIONS,
-    WEEKLY_VENDORS_URL,
-)
-from td2_db import DB_PATH, PLUGIN_ROOT
-from td2_loot import (
-    available_regions_text,
-    extract_global_loot_filter_keyword,
-    is_legendary_loot_filter,
-    lookup_name_zh,
-    normalize_region_keyword,
-    normalize_target_name,
-    normalized_name_map,
-    parse_daily_rotation,
-    parse_global_target_loot as parse_global_target_loot_text,
-    region_slug,
-    resolve_global_loot_region,
-    split_global_loot_item,
-    target_name_candidates,
-    translate_global_loot,
-    translate_global_mission,
-)
-from td2_render import RenderService
-from td2_stats import build_player_info_data, weapon_family_kills
-from td2_utils import (
-    BEIJING_TZ,
-    atomic_write_bytes,
-    atomic_write_text,
-    beijing_now,
-    to_utc8,
-    weekly_expiry_timestamp,
-)
+if __package__:
+    # AstrBot 以 data.plugins.<目录>.main 加载插件：使用包内相对导入，
+    # 让 AstrBot 热更新时能按 data.plugins.<目录>.* 一并清理 td2_* 模块缓存。
+    from .td2_cache import daily_cache_paths, daily_cache_version, invalidate_stale_daily_cache
+    from .td2_config import (
+        API_TIMEOUT,
+        FEED_TIMEOUT,
+        GLOBAL_LOOT_LEGENDARY_CACHE_NAME,
+        GLOBAL_LOOT_LEGENDARY_GROUP_ZH,
+        GLOBAL_LOOT_NOTE_ZH,
+        GLOBAL_LOOT_REGION_FILTER_ALIASES,
+        GLOBAL_LOOT_REGION_SLUGS,
+        GLOBAL_LOOT_REGION_ZH,
+        GLOBAL_LOOT_SECTION_GROUP,
+        GLOBAL_LOOT_SECTION_ZH,
+        IMAGE_DOWNLOAD_TIMEOUT,
+        PLATFORM_ALIASES,
+        PLATFORM_GAME_IDS,
+        PNG_RENDER_OPTIONS,
+        PROTOTRACK_GLOBAL_LOOT_URL,
+        PROTOTRACK_ROTATION_URL,
+        TEMPLATE_FILES,
+        WEEKLY_CACHE_META_FILENAME,
+        WEEKLY_CACHE_RETRY_SECONDS,
+        WEEKLY_JSON_TIMEOUT,
+        WEEKLY_RENDER_OPTIONS,
+        WEEKLY_VENDORS_URL,
+    )
+    from .td2_db import DB_PATH, PLUGIN_ROOT
+    from .td2_loot import (
+        available_regions_text,
+        extract_global_loot_filter_keyword,
+        is_legendary_loot_filter,
+        lookup_name_zh,
+        normalize_region_keyword,
+        normalize_target_name,
+        normalized_name_map,
+        parse_daily_rotation,
+        parse_global_target_loot as parse_global_target_loot_text,
+        region_slug,
+        resolve_global_loot_region,
+        split_global_loot_item,
+        target_name_candidates,
+        translate_global_loot,
+        translate_global_mission,
+    )
+    from .td2_render import RenderService
+    from .td2_stats import build_player_info_data, weapon_family_kills
+    from .td2_utils import (
+        BEIJING_TZ,
+        atomic_write_bytes,
+        atomic_write_text,
+        beijing_now,
+        to_utc8,
+        weekly_expiry_timestamp,
+    )
+else:
+    # 独立脚本/测试直接加载 main.py 时保持顶层模块导入
+    if PLUGIN_DIR not in sys.path:
+        sys.path.insert(0, PLUGIN_DIR)
+    from td2_cache import daily_cache_paths, daily_cache_version, invalidate_stale_daily_cache
+    from td2_config import (
+        API_TIMEOUT,
+        FEED_TIMEOUT,
+        GLOBAL_LOOT_LEGENDARY_CACHE_NAME,
+        GLOBAL_LOOT_LEGENDARY_GROUP_ZH,
+        GLOBAL_LOOT_NOTE_ZH,
+        GLOBAL_LOOT_REGION_FILTER_ALIASES,
+        GLOBAL_LOOT_REGION_SLUGS,
+        GLOBAL_LOOT_REGION_ZH,
+        GLOBAL_LOOT_SECTION_GROUP,
+        GLOBAL_LOOT_SECTION_ZH,
+        IMAGE_DOWNLOAD_TIMEOUT,
+        PLATFORM_ALIASES,
+        PLATFORM_GAME_IDS,
+        PNG_RENDER_OPTIONS,
+        PROTOTRACK_GLOBAL_LOOT_URL,
+        PROTOTRACK_ROTATION_URL,
+        TEMPLATE_FILES,
+        WEEKLY_CACHE_META_FILENAME,
+        WEEKLY_CACHE_RETRY_SECONDS,
+        WEEKLY_JSON_TIMEOUT,
+        WEEKLY_RENDER_OPTIONS,
+        WEEKLY_VENDORS_URL,
+    )
+    from td2_db import DB_PATH, PLUGIN_ROOT
+    from td2_loot import (
+        available_regions_text,
+        extract_global_loot_filter_keyword,
+        is_legendary_loot_filter,
+        lookup_name_zh,
+        normalize_region_keyword,
+        normalize_target_name,
+        normalized_name_map,
+        parse_daily_rotation,
+        parse_global_target_loot as parse_global_target_loot_text,
+        region_slug,
+        resolve_global_loot_region,
+        split_global_loot_item,
+        target_name_candidates,
+        translate_global_loot,
+        translate_global_mission,
+    )
+    from td2_render import RenderService
+    from td2_stats import build_player_info_data, weapon_family_kills
+    from td2_utils import (
+        BEIJING_TZ,
+        atomic_write_bytes,
+        atomic_write_text,
+        beijing_now,
+        to_utc8,
+        weekly_expiry_timestamp,
+    )
 
 # 兼容既有外部测试与历史调用方对模块级辅助函数的引用
 _weekly_expiry_timestamp = weekly_expiry_timestamp
