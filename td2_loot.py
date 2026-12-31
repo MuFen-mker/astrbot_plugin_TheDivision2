@@ -84,13 +84,19 @@ def target_name_candidates(name):
 
 
 def normalized_name_map(mapping):
+    """把 name_en -> name_zh 映射转成候选名 -> name_zh。
+
+    除原形外同时索引去 pieces / 单数候选，使数据源单复数与数据库不一致时仍能命中
+    （例如 feed 的 "Alps Summit Armament" 与数据库的 "Alps Summit Armaments"）。
+    同一候选只保留先出现的译名，保持原有确定性。
+    """
     result = {}
     for key, value in (mapping or {}).items():
         if not key or not value:
             continue
-        norm = normalize_target_name(key)
-        if norm and norm not in result:
-            result[norm] = value
+        for cand in target_name_candidates(key):
+            if cand and cand not in result:
+                result[cand] = value
     return result
 
 

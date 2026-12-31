@@ -41,6 +41,29 @@ class CoreModuleTests(unittest.TestCase):
         self.assertEqual(td2_loot.region_slug('Some Region!'), 'some_region')
         self.assertEqual(td2_loot.available_regions_text(), '华盛顿特区、纽约、布鲁克林、中央公园')
 
+    def test_normalized_name_map_plural_and_pieces(self):
+        mapping = td2_loot.normalized_name_map({'Alps Summit Armaments': '阿尔卑斯山峰军事'})
+        self.assertEqual(mapping.get('alps summit armaments'), '阿尔卑斯山峰军事')
+        self.assertEqual(mapping.get('alps summit armament'), '阿尔卑斯山峰军事')
+        self.assertEqual(
+            td2_loot.lookup_name_zh('Alps Summit Armament', mapping),
+            '阿尔卑斯山峰军事',
+        )
+        self.assertEqual(
+            td2_loot.lookup_name_zh('Alps Summit Armaments', mapping),
+            '阿尔卑斯山峰军事',
+        )
+
+        pieces_map = td2_loot.normalized_name_map({'Foo Pieces': '福'})
+        self.assertEqual(td2_loot.lookup_name_zh('Foo', pieces_map), '福')
+        self.assertEqual(td2_loot.lookup_name_zh('Foo Pieces', pieces_map), '福')
+
+        # 候选冲突时保持先出现者优先，避免覆盖已有译名
+        conflict = td2_loot.normalized_name_map({'Foo': '甲', 'Foos': '乙'})
+        self.assertEqual(conflict['foo'], '甲')
+        self.assertEqual(conflict['foos'], '乙')
+        self.assertEqual(td2_loot.lookup_name_zh('Foos', conflict), '乙')
+
     def test_loot_parse_and_split(self):
         item = 'Grand Hyatt (Recommended): Test Loot'
         self.assertEqual(td2_loot.split_global_loot_item('⭐ ' + item, lambda n: None),

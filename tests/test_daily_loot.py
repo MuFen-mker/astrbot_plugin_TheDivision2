@@ -159,6 +159,50 @@ class DailyLootTests(unittest.TestCase):
         self.assertEqual(out, [('image', str(cf))])
         self.assertEqual(plugin.session.calls, [])
 
+    def test_global_loot_plural_database_brand_translation(self):
+        plugin = self.plugin
+        feed = '\n'.join([
+            f'Date: {self.today}',
+            'Revision: test',
+            'Maps: test',
+            'Last updated: 2026-12-30 08:00 UTC',
+            'Source: ProtoTrack.gg',
+            '',
+            '=== Washington, D.C. ===',
+            'Dark Zones:',
+            '- Dark Zone West: Alps Summit Armament',
+        ])
+        plugin.equipment_group_cache = {'Alps Summit Armaments': '阿尔卑斯山峰军事'}
+        plugin.weapon_name_cache = {}
+        plugin.translations_cache = {}
+        plugin.activity_cache = {'Dark Zone West': '西暗区'}
+        ctx = plugin.parse_global_target_loot(feed)
+        items = [
+            item
+            for region in ctx['regions']
+            for section in region['sections']
+            for item in section['items']
+            if item['loot_en'] == 'Alps Summit Armament'
+        ]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['loot'], '阿尔卑斯山峰军事')
+        self.assertEqual(items[0]['icon'], '阿尔卑斯山峰军事')
+        self.assertEqual(items[0]['location'], '西暗区')
+        self.assertEqual(items[0]['location_en'], 'Dark Zone West')
+
+        # 仅存在 translations 兜底翻译时也能正确命中
+        plugin.equipment_group_cache = {}
+        plugin.translations_cache = {'Alps Summit Armament': '阿尔卑斯山峰军事'}
+        ctx_fallback = plugin.parse_global_target_loot(feed)
+        fallback_items = [
+            item
+            for region in ctx_fallback['regions']
+            for section in region['sections']
+            for item in section['items']
+            if item['loot_en'] == 'Alps Summit Armament'
+        ]
+        self.assertEqual(fallback_items[0]['loot'], '阿尔卑斯山峰军事')
+
 
 if __name__ == '__main__':
     unittest.main()
