@@ -270,7 +270,7 @@
     </div>
 
     <div class="filter-header">
-        <div class="filter-title">属性反查 · {{ keyword }}</div>
+        <div class="filter-title">属性反查 · {{ keyword|e }}</div>
         <div class="filter-subtitle">
             命中属性：{% for name in matched[:6] %}{{ name }}{% if not loop.last %} / {% endif %}{% endfor %}{% if matched|length > 6 %} 等 {{ matched|length }} 项{% endif %}
         </div>

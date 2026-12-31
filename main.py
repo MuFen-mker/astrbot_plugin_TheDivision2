@@ -13,11 +13,13 @@ import asyncio
 import os
 import aiosqlite
 import difflib
+import tempfile
 from urllib.parse import quote
 
 WEEKLY_VENDORS_URL = "https://raw.githubusercontent.com/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI/refs/heads/main/weekly_vendors.json"
 WEEKLY_CACHE_RETRY_SECONDS = 1800
 WEEKLY_CACHE_META_FILENAME = "weekly_vendor_meta.json"
+BEIJING_TZ = timezone(timedelta(hours=8))
 
 
 def _weekly_expiry_timestamp(data):
@@ -37,6 +39,29 @@ def _weekly_expiry_timestamp(data):
         return (start + timedelta(days=7)).timestamp()
     except (TypeError, ValueError):
         return time.time() + 3600
+
+
+def _atomic_write_bytes(path, data):
+    """同目录临时文件 + os.replace，避免缓存文件出现半写状态"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _atomic_write_text(path, text, encoding="utf-8"):
+    _atomic_write_bytes(path, str(text).encode(encoding))
 
 
 class TheDivision2Plugin(Star):
@@ -291,6 +316,32 @@ class TheDivision2Plugin(Star):
             return float(s)
         except:
             return 0.0
+
+    def _get_weapon_family_kills(self, stats_obj, family):
+        """读取指定武器家族的击杀数。
+
+        兼容两种 stats 结构：直接值 weaponFamilyKills.weaponFamily.<family>，
+        以及按 npcFaction 拆分的 weaponFactionKills.weaponFamily.<family>.npcFaction.*。
+        直接值存在时优先，避免重复计数。
+        """
+        if not isinstance(stats_obj, dict):
+            return 0
+        direct = stats_obj.get(f"weaponFamilyKills.weaponFamily.{family}")
+        if isinstance(direct, dict) and direct.get("value") is not None:
+            return int(self.parse_number(direct.get("value")))
+        for prefix in (
+            f"weaponFactionKills.weaponFamily.{family}.npcFaction.",
+            f"weaponFamilyKills.weaponFamily.{family}.npcFaction.",
+        ):
+            total = 0.0
+            matched = False
+            for key, value in stats_obj.items():
+                if isinstance(key, str) and key.startswith(prefix) and isinstance(value, dict):
+                    total += self.parse_number(value.get("value"))
+                    matched = True
+            if matched:
+                return int(total)
+        return 0
 
     # ==================== 搜索建议辅助方法 ====================
     def _get_suggestions(self, table: str, keyword: str, limit: int = 5) -> list:
@@ -814,10 +865,37 @@ class TheDivision2Plugin(Star):
         cache_dir.mkdir(parents=True, exist_ok=True)
         return cache_dir / f"{cache_name}.jpg", cache_dir / f"{cache_name}.date"
 
+    @staticmethod
+    def _beijing_now():
+        """固定东八区当前时间，避免日缓存边界依赖服务器本地时区"""
+        return datetime.now(BEIJING_TZ)
+
+    @staticmethod
+    def _daily_cache_version(cache_name):
+        """每日图片缓存版本；模板/解析逻辑变更时递增对应版本"""
+        return "2" if cache_name == "daily_rotation" else "1"
+
+    def _invalidate_stale_daily_cache(self, cache_file, cache_date_file, cache_version):
+        """缓存版本不匹配时清理旧图/日期，返回版本文件路径"""
+        cache_ver_file = cache_file.with_suffix(".ver")
+        if cache_file.exists():
+            cached_version = cache_ver_file.read_text(encoding="utf-8").strip() if cache_ver_file.exists() else ""
+            if cached_version != cache_version:
+                try:
+                    cache_file.unlink()
+                    if cache_date_file.exists():
+                        cache_date_file.unlink()
+                    if cache_ver_file.exists():
+                        cache_ver_file.unlink()
+                except OSError as e:
+                    logger.warning(f"清理旧版每日缓存失败: {e}")
+        return cache_ver_file
+
     def _check_daily_cache(self, cache_file, cache_date_file):
-        """与 /恶化 相同的缓存判定：当天缓存直接用；16:00 前旧缓存也先用"""
-        today_str = time.strftime("%Y-%m-%d", time.localtime())
-        is_after_4pm = time.localtime().tm_hour >= 16
+        """与 /恶化 相同的缓存判定：当天缓存直接用；16:00 前旧缓存也先用（北京时间）"""
+        now = self._beijing_now()
+        today_str = now.strftime("%Y-%m-%d")
+        is_after_4pm = now.hour >= 16
         use_cache = False
         if cache_file.exists():
             cached_date = cache_date_file.read_text(encoding="utf-8").strip() if cache_date_file.exists() else ""
@@ -831,11 +909,10 @@ class TheDivision2Plugin(Star):
     async def _save_image_cache(self, img_url, cache_file, cache_date_file, today_str, label):
         """下载渲染图并写入缓存；成功返回 True，失败返回 False"""
         try:
-            async with self.session.get(img_url) as resp:
+            async with self.session.get(img_url, timeout=15) as resp:
                 if resp.status == 200:
-                    with open(cache_file, "wb") as f:
-                        f.write(await resp.read())
-                    cache_date_file.write_text(today_str, encoding="utf-8")
+                    _atomic_write_bytes(cache_file, await resp.read())
+                    _atomic_write_text(cache_date_file, today_str)
                     logger.info(f"{label}已缓存 (日期: {today_str})")
                     return True
                 logger.error(f"下载图片失败，状态码：{resp.status}")
@@ -858,7 +935,7 @@ class TheDivision2Plugin(Star):
                 if value.upper().endswith(" UTC"):
                     value = value[:-4].strip()
             dt = datetime.strptime(value, parse_fmt)
-            utc8 = timezone(timedelta(hours=8))
+            utc8 = BEIJING_TZ
             if source_tz.upper() == "UTC":
                 tz = timezone.utc
             elif source_tz in ("Asia/Shanghai", "UTC+8"):
@@ -928,10 +1005,13 @@ class TheDivision2Plugin(Star):
         uid = None                # ProfileId，用于后续所有查询和展示
         user_id_for_avatar = None # UserId，仅用于头像
 
-        # 1. 尝试通过玩家名查询指定平台
-        profile_url = f"{self.api_base_url}/profile?username={username}&platform={platform}"
+        # 1. 尝试通过玩家名查询指定平台（用 params 避免用户名中的空格/&/# 破坏 URL）
         try:
-            async with self.session.get(profile_url, timeout=10) as resp:
+            async with self.session.get(
+                f"{self.api_base_url}/profile",
+                params={"username": username, "platform": platform},
+                timeout=10,
+            ) as resp:
                     if resp.status == 200:
                         data = (await resp.json()).get("data", {})
                         uid = data.get("ProfileId") or data.get("IdOnPlatform")
@@ -945,9 +1025,12 @@ class TheDivision2Plugin(Star):
 
         # 2. 如果未找到，尝试将输入作为 ProfileId 查询
         if not found:
-            profile_url = f"{self.api_base_url}/profile?uid={username}&platform={platform}"
             try:
-                async with self.session.get(profile_url, timeout=10) as resp:
+                async with self.session.get(
+                    f"{self.api_base_url}/profile",
+                    params={"uid": username, "platform": platform},
+                    timeout=10,
+                ) as resp:
                         if resp.status == 200:
                             data = (await resp.json()).get("data", {})
                             uid = data.get("ProfileId") or data.get("IdOnPlatform")
@@ -964,9 +1047,12 @@ class TheDivision2Plugin(Star):
             return
 
         # 使用 ProfileId (uid) 请求统计数据
-        stats_url = f"{self.api_base_url}/stats?gameId={game_id}&platform={platform}&uids={uid}"
         try:
-            async with self.session.get(stats_url, timeout=10) as resp:
+            async with self.session.get(
+                f"{self.api_base_url}/stats",
+                params={"gameId": game_id, "platform": platform, "uids": uid},
+                timeout=10,
+            ) as resp:
                     if resp.status != 200:
                         yield event.plain_result(f"获取统计数据失败，状态码：{resp.status}")
                         return
@@ -1009,15 +1095,6 @@ class TheDivision2Plugin(Star):
             if s:
                 parts.append(f"{s}秒")
             return "".join(parts) if parts else "0秒"
-
-        #武器击杀求和
-        def get_weapon_total(stats_obj, family):
-            total = 0
-            prefix = f"weaponFactionKills.weaponFamily.{family}.npcFaction."
-            for key, value in stats_obj.items():
-                if key.startswith(prefix):
-                    total += int(self.parse_number(value.get("value")))
-            return total
 
         #=================== 提取各项数据 ===================
         #头像
@@ -1074,13 +1151,13 @@ class TheDivision2Plugin(Star):
         #爆头击杀
         HeadshotKills = player_data.get("headshotKills", {}).get("value", "0")
         #冲锋枪击杀
-        SMGKills = get_weapon_total(player_data, "SubMachinegun")
+        SMGKills = self._get_weapon_family_kills(player_data, "SubMachinegun")
         #霰弹枪击杀
-        ShotgunKills = get_weapon_total(player_data, "Shotgun")
+        ShotgunKills = self._get_weapon_family_kills(player_data, "Shotgun")
         #步枪击杀
-        RifleKills = player_data.get("weaponFamilyKills.weaponFamily.MountedWeapon", {}).get("value", "0")
+        RifleKills = self._get_weapon_family_kills(player_data, "Rifle")
         #手枪击杀
-        PistolKills = player_data.get("weaponFamilyKills.weaponFamily.Pistol", {}).get("value", "0")
+        PistolKills = self._get_weapon_family_kills(player_data, "Pistol")
         #总命中数
         hit = int(self.parse_number(player_data.get("SumHits", {}).get("value")))
         #身体命中数
@@ -1222,7 +1299,12 @@ class TheDivision2Plugin(Star):
         if not template:
             yield event.plain_result("玩家信息模板未加载")
             return
-        html = template.render(player_info_data) 
+        try:
+            html = template.render(player_info_data)
+        except Exception as e:
+            logger.error(f"玩家信息模板渲染失败: {e}")
+            yield event.plain_result("生成图片失败，请稍后重试")
+            return
         
         options = {
             "type": "png", 
@@ -1230,7 +1312,12 @@ class TheDivision2Plugin(Star):
             "scale":"css",
             "omit_background": True
         }
-        imgurl = await self.html_render(html, {}, options=options)
+        try:
+            imgurl = await self.html_render(html, {}, options=options)
+        except Exception as e:
+            logger.error(f"玩家信息图片渲染失败: {e}")
+            yield event.plain_result("生成图片失败，请稍后重试")
+            return
         yield event.plain_result("UID:\n" + uid)
         yield event.image_result(imgurl)  
 
@@ -1279,7 +1366,7 @@ class TheDivision2Plugin(Star):
         # 记录本次刷新尝试时间（保留原有 week/expires_at）
         meta = {"week": cached_week, "expires_at": expiry_value, "last_attempt": now}
         try:
-            meta_file.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            _atomic_write_text(meta_file, json.dumps(meta, ensure_ascii=False))
         except Exception as e:
             logger.warning(f"写入周商缓存元数据失败: {e}")
 
@@ -1349,7 +1436,7 @@ class TheDivision2Plugin(Star):
             return
 
         try:
-            async with self.session.get(img_url) as resp:
+            async with self.session.get(img_url, timeout=15) as resp:
                 if resp.status != 200:
                     logger.error(f"下载图片失败，状态码：{resp.status}")
                     if cache_file.exists():
@@ -1357,7 +1444,7 @@ class TheDivision2Plugin(Star):
                     else:
                         yield event.plain_result("图片下载失败，请稍后重试")
                     return
-                cache_file.write_bytes(await resp.read())
+                _atomic_write_bytes(cache_file, await resp.read())
                 logger.info(f"图片已缓存到 {cache_file}")
         except Exception as e:
             logger.error(f"下载图片异常: {e}")
@@ -1370,7 +1457,7 @@ class TheDivision2Plugin(Star):
         # 新图写入成功后再更新缓存的周次与过期时间
         meta = {"week": new_week, "expires_at": new_expiry, "last_attempt": now}
         try:
-            meta_file.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            _atomic_write_text(meta_file, json.dumps(meta, ensure_ascii=False))
         except Exception as e:
             logger.warning(f"写入周商缓存元数据失败: {e}")
 
@@ -1396,7 +1483,12 @@ class TheDivision2Plugin(Star):
         if not template:
             yield event.plain_result("天赋卡片模板未加载")
             return
-        html = template.render(talent=talent)
+        try:
+            html = template.render(talent=talent)
+        except Exception as e:
+            logger.error(f"天赋卡片模板渲染失败: {e}")
+            yield event.plain_result("生成图片失败，请稍后重试")
+            return
 
         # 生成图片
         options = {
@@ -1405,8 +1497,12 @@ class TheDivision2Plugin(Star):
             "scale":"css",
             "omit_background": True
         }
-        img_url = await self.html_render(html, {}, options=options)
-        yield event.image_result(img_url)
+        try:
+            img_url = await self.html_render(html, {}, options=options)
+            yield event.image_result(img_url)
+        except Exception as e:
+            logger.error(f"天赋卡片渲染失败: {e}")
+            yield event.plain_result("生成图片失败，请稍后重试")
 
     @filter.command("武器")
     async def weapon_query(self, event: AstrMessageEvent):
@@ -1811,18 +1907,8 @@ class TheDivision2Plugin(Star):
     @filter.command("恶化")
     async def daily_rotation(self, event: AstrMessageEvent):
         cache_file, cache_date_file = self._get_daily_cache_paths("daily_rotation")
-        cache_ver_file = cache_file.with_suffix(".ver")
-        cache_version = "2"
-        if cache_file.exists():
-            cached_version = cache_ver_file.read_text(encoding="utf-8").strip() if cache_ver_file.exists() else ""
-            if cached_version != cache_version:
-                # 旧版缓存不含示意图条目，失效后重新拉取
-                try:
-                    cache_file.unlink()
-                    if cache_date_file.exists():
-                        cache_date_file.unlink()
-                except OSError as e:
-                    logger.warning(f"清理旧版恶化缓存失败: {e}")
+        cache_version = self._daily_cache_version("daily_rotation")
+        cache_ver_file = self._invalidate_stale_daily_cache(cache_file, cache_date_file, cache_version)
         use_cache, today_str = self._check_daily_cache(cache_file, cache_date_file)
 
         # ---------- 1. 判断是否使用缓存 ----------
@@ -1963,7 +2049,7 @@ class TheDivision2Plugin(Star):
             # 数据是今天的，写入缓存
             if await self._save_image_cache(img_url, cache_file, cache_date_file, today_str, "恶化任务图片"):
                 try:
-                    cache_ver_file.write_text(cache_version, encoding="utf-8")
+                    _atomic_write_text(cache_ver_file, cache_version)
                 except OSError as e:
                     logger.warning(f"写入恶化缓存版本失败: {e}")
                 yield event.image_result(str(cache_file))
@@ -1994,6 +2080,8 @@ class TheDivision2Plugin(Star):
         if filter_region_en:
             cache_name = f"global_target_loot_{self._global_loot_region_slug(filter_region_en)}"
         cache_file, cache_date_file = self._get_daily_cache_paths(cache_name)
+        cache_version = self._daily_cache_version(cache_name)
+        cache_ver_file = self._invalidate_stale_daily_cache(cache_file, cache_date_file, cache_version)
         use_cache, today_str = self._check_daily_cache(cache_file, cache_date_file)
 
         # ---------- 1. 判断是否使用缓存 ----------
@@ -2053,6 +2141,10 @@ class TheDivision2Plugin(Star):
         date_from_data = ctx.get("date")
         if date_from_data == today_str:
             if await self._save_image_cache(img_url, cache_file, cache_date_file, today_str, "每日掉落图片"):
+                try:
+                    _atomic_write_text(cache_ver_file, cache_version)
+                except OSError as e:
+                    logger.warning(f"写入每日掉落缓存版本失败: {e}")
                 yield event.image_result(str(cache_file))
             else:
                 yield event.image_result(img_url)

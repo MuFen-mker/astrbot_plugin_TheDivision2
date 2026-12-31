@@ -87,6 +87,7 @@ curl http://localhost:8080/health
 | `/筛选 <属性名>`            | 按套装加成反查品牌/装备组（支持别名、模糊建议）     | `/筛选 危害防护` <br />`/筛选套装 爆率` |
 | `/周商`                     | 获取本周商人商品长图                                | `/周商`                         |
 | `/恶化`                     | 获取每周恶化轮换和掉落                              | `/恶化`                         |
+| `/每日掉落` / `/地皮`       | 获取每日全局目标掉落长图；可按区域筛选（华盛顿、纽约、布鲁克林、中央公园） | `/每日掉落` <br />`/地皮 华盛顿` |
 
 ---
 
@@ -95,11 +96,13 @@ curl http://localhost:8080/health
 ```
 astrbot_plugin_TheDivision2/
 ├── data/
-│   └── data.db                  # 本地数据库（天赋/武器/装备数据）
+│   └── data.db                  # 本地数据库（天赋/武器/装备/翻译数据）
 ├── templates/                   # HTML 渲染模板
+│   ├── daily_rotation.html
 │   ├── equipment_card.html
 │   ├── equipment_filter_card.html
 │   ├── gear_card.html
+│   ├── global_target_loot.html
 │   ├── player_info.html
 │   ├── talent_card.html
 │   ├── weapon_card.html
@@ -112,9 +115,7 @@ astrbot_plugin_TheDivision2/
 ├── logo.png
 ├── main.py                      # 插件主入口
 ├── metadata.yaml                # 插件元信息
-├── requirements.txt             # 依赖清单
-├── ubi_api_client.py            # 育碧 API 客户端
-└── translations.json            # 旧版周商翻译映射（保留，插件已不再读取）
+└── requirements.txt             # 依赖清单
 ```
 
 ---
@@ -131,6 +132,7 @@ astrbot_plugin_TheDivision2/
 * `jinja2` —— 模板渲染引擎
 * `aiosqlite` —— 异步 SQLite 驱动
 * `difflib` —— 内置模糊匹配（Python 标准库）
+* `tzdata` —— 时区数据（数据源欧洲夏令时时间解析）
 
 ---
 
