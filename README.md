@@ -114,6 +114,17 @@ astrbot_plugin_TheDivision2/
 ├── attribute_aliases.json       # 属性别名映射（危房 → 危害防护）
 ├── logo.png
 ├── main.py                      # 插件主入口
+├── td2_config.py                # 配置常量（URL/平台/区域/超时/渲染选项）
+├── td2_utils.py                 # 北京时间、时区转换、原子写入、周商过期计算
+├── td2_cache.py                 # 每日图片缓存路径/版本与失效清理
+├── td2_db.py                    # 数据库路径
+├── td2_stats.py                 # 玩家统计字段与武器家族击杀提取
+├── td2_loot.py                  # 每日掉落/恶化轮换文本解析
+├── td2_render.py                # 模板渲染服务（统一异常处理）
+├── tests/                       # 仓库内回归测试与匿名样本 fixture
+│   ├── fixtures/
+│   ├── helpers.py
+│   └── test_*.py
 ├── metadata.yaml                # 插件元信息
 └── requirements.txt             # 依赖清单
 ```
@@ -133,6 +144,19 @@ astrbot_plugin_TheDivision2/
 * `aiosqlite` —— 异步 SQLite 驱动
 * `difflib` —— 内置模糊匹配（Python 标准库）
 * `tzdata` —— 时区数据（数据源欧洲夏令时时间解析）
+
+---
+
+## 🧪 开发与测试
+
+仓库内测试使用 Python 标准库 `unittest`，通过 `tests/helpers.py` 注入 AstrBot/aiohttp/aiosqlite 测试桩，并使用匿名样本 fixture，不访问实时网络、不需要真实账号：
+
+```bash
+python -m py_compile main.py td2_*.py
+python -m unittest discover -s tests -t . -v
+```
+
+测试环境只需安装 `jinja2`（运行插件本身仍需 `aiohttp`、`aiosqlite`、`tzdata`）。测试覆盖玩家查询、`/每日掉落`（含 `/地皮` 区域筛选）、`/周商` 缓存与重试门控、天赋/武器/装备/筛选卡片、缓存版本、北京时间边界与模板自动转义。
 
 ---
 

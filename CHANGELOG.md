@@ -2,6 +2,13 @@
 
 本项目遵循「赛季版本 + 修订号」的命名方式，如 `Y8S3`、`Y8S3.3`、`Y8S2Fix11`。
 
+## Y8S4.1Fix13（2026-12）
+
+- **模块化重构**：将配置、时间与原子写入、每日缓存、数据库路径、玩家统计上下文、目标掉落/轮换解析、模板渲染抽取为 `td2_config.py`、`td2_utils.py`、`td2_cache.py`、`td2_db.py`、`td2_stats.py`、`td2_loot.py`、`td2_render.py`；`main.py` 保留插件入口、命令编排与既有外部测试依赖的兼容别名。
+- **行为保持**：命令名与别名、缓存文件名/版本、错误文案、请求超时、渲染 options、周商 30 分钟冷却与旧图回退、每日 16:00 边界、筛选/全量缓存隔离均未改变；重构前后匿名样本渲染的 HTML 哈希一致。
+- **模板自动转义**：全部 Jinja 模板开启 `autoescape`；玩家名、筛选关键词等用户输入保持转义，`format_description` / `format_effect` 生成的可信 HTML 通过 `|safe` 保留，模板中不再存在未转义的用户输入。
+- **回归测试基线**：新增仓库内 `tests/`（标准库 `unittest`，无网络依赖、匿名 fixture），覆盖玩家查询、每日掉落/地皮、周商、天赋/武器/装备/筛选卡片、缓存版本、北京时间边界与自动转义；新增 GitHub Actions 测试配置。
+
 ## Y8S4.1Fix12（2026-12）
 
 - **玩家统计字段复核**：用 MOTH_56 样本实测 ubi-go 后确认 stats 中不存在 `weaponFamilyKills.weaponFamily.Rifle`；原字段 `MountedWeapon`（样本值 91）对应架设武器击杀。
