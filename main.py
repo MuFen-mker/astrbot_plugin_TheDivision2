@@ -23,6 +23,8 @@ from td2_cache import daily_cache_paths, daily_cache_version, invalidate_stale_d
 from td2_config import (
     API_TIMEOUT,
     FEED_TIMEOUT,
+    GLOBAL_LOOT_LEGENDARY_CACHE_NAME,
+    GLOBAL_LOOT_LEGENDARY_GROUP_ZH,
     GLOBAL_LOOT_NOTE_ZH,
     GLOBAL_LOOT_REGION_FILTER_ALIASES,
     GLOBAL_LOOT_REGION_SLUGS,
@@ -46,6 +48,7 @@ from td2_db import DB_PATH, PLUGIN_ROOT
 from td2_loot import (
     available_regions_text,
     extract_global_loot_filter_keyword,
+    is_legendary_loot_filter,
     lookup_name_zh,
     normalize_region_keyword,
     normalize_target_name,
@@ -1627,22 +1630,30 @@ class TheDivision2Plugin(Star):
     
     @filter.command("每日掉落", alias={"地皮"})
     async def daily_global_loot(self, event: AstrMessageEvent):
-        """获取每日全局目标掉落长图；可按区域筛选，例如 /地皮 华盛顿（缓存策略同 /恶化）"""
+        """获取每日全局目标掉落长图；可按区域或“传奇”筛选，例如 /地皮 华盛顿、/地皮 传奇"""
         filter_keyword = self._extract_global_loot_filter_keyword(event)
         filter_region_en = ""
         filter_region_zh = ""
-        if filter_keyword:
+        is_legendary_filter = bool(filter_keyword) and is_legendary_loot_filter(filter_keyword)
+        if filter_keyword and not is_legendary_filter:
             filter_region_en, filter_region_zh = self._resolve_global_loot_region(filter_keyword)
             if not filter_region_en:
-                available = "、".join(self._GLOBAL_LOOT_REGION_ZH.values())
+                available = "、".join(
+                    list(self._GLOBAL_LOOT_REGION_ZH.values()) + [GLOBAL_LOOT_LEGENDARY_GROUP_ZH]
+                )
                 yield event.plain_result(
-                    f"未找到区域「{filter_keyword}」，可用区域：{available}\n示例：/地皮 华盛顿"
+                    f"未找到区域「{filter_keyword}」，可用区域：{available}\n示例：/地皮 华盛顿 或 /地皮 传奇"
                 )
                 return
 
         cache_name = "global_target_loot"
-        if filter_region_en:
+        filter_label = "全部"
+        if is_legendary_filter:
+            cache_name = GLOBAL_LOOT_LEGENDARY_CACHE_NAME
+            filter_label = GLOBAL_LOOT_LEGENDARY_GROUP_ZH
+        elif filter_region_en:
             cache_name = f"global_target_loot_{self._global_loot_region_slug(filter_region_en)}"
+            filter_label = filter_region_zh
         cache_file, cache_date_file = self._get_daily_cache_paths(cache_name)
         cache_version = self._daily_cache_version(cache_name)
         cache_ver_file = self._invalidate_stale_daily_cache(cache_file, cache_date_file, cache_version)
@@ -1650,10 +1661,10 @@ class TheDivision2Plugin(Star):
 
         # ---------- 1. 判断是否使用缓存 ----------
         if use_cache:
-            logger.info(f"使用缓存的每日掉落图片（区域：{filter_region_zh or '全部'}）")
+            logger.info(f"使用缓存的每日掉落图片（区域：{filter_label}）")
             yield event.image_result(str(cache_file))
             return
-        logger.info(f"每日掉落缓存未命中，重新获取数据（区域：{filter_region_zh or '全部'}）")
+        logger.info(f"每日掉落缓存未命中，重新获取数据（区域：{filter_label}）")
 
         # ---------- 2. 获取远程数据 ----------
         url = PROTOTRACK_GLOBAL_LOOT_URL
@@ -1670,22 +1681,35 @@ class TheDivision2Plugin(Star):
 
         # ---------- 3. 解析、筛选与渲染 ----------
         ctx = self.parse_global_target_loot(text)
-        if not ctx.get("regions"):
-            yield event.plain_result("未能解析到有效数据，请检查数据源")
-            return
-
-        if filter_region_en:
-            matched_region = next(
-                (region for region in ctx["regions"] if region.get("name_en") == filter_region_en),
-                None,
+        if is_legendary_filter:
+            legendary = ctx.get("legendary")
+            has_items = bool(
+                isinstance(legendary, dict)
+                and any(sec.get("items") for sec in legendary.get("sections", []))
             )
-            if not matched_region:
-                available = self._global_loot_available_regions_text(ctx.get("regions"))
+            if not has_items:
                 yield event.plain_result(
-                    f"当前数据源未找到区域「{filter_region_zh}」的掉落数据，可用区域：{available}"
+                    f"当前数据源未找到「{GLOBAL_LOOT_LEGENDARY_GROUP_ZH}」分组数据，请稍后重试"
                 )
                 return
-            ctx["regions"] = [matched_region]
+            ctx["regions"] = [legendary]
+        else:
+            if not ctx.get("regions"):
+                yield event.plain_result("未能解析到有效数据，请检查数据源")
+                return
+
+            if filter_region_en:
+                matched_region = next(
+                    (region for region in ctx["regions"] if region.get("name_en") == filter_region_en),
+                    None,
+                )
+                if not matched_region:
+                    available = self._global_loot_available_regions_text(ctx.get("regions"))
+                    yield event.plain_result(
+                        f"当前数据源未找到区域「{filter_region_zh}」的掉落数据，可用区域：{available}"
+                    )
+                    return
+                ctx["regions"] = [matched_region]
 
         img_url, err = await self.render_service.render(
             "global_target_loot", ctx, PNG_RENDER_OPTIONS,
@@ -1783,7 +1807,7 @@ class TheDivision2Plugin(Star):
         """解析 ProtoTrack 每日全局目标掉落文本，返回模板上下文
 
         仅保留四个区域（华盛顿特区 / 纽约 / 布鲁克林 / 中央公园），
-        开头的 Legendaries & CPs 汇总区跳过；⭐ 行标记 recommended=True。
+        Legendaries & CPs 汇总区单独解析到 legendary；⭐ 行标记 recommended=True。
         """
         return parse_global_target_loot_text(
             raw_text,

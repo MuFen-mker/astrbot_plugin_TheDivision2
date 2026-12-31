@@ -2,6 +2,11 @@
 import re
 
 from td2_config import (
+    GLOBAL_LOOT_CP_SUFFIX_FORMAT,
+    GLOBAL_LOOT_LEGENDARY_FILTER_KEYWORDS,
+    GLOBAL_LOOT_LEGENDARY_GROUP_EN,
+    GLOBAL_LOOT_LEGENDARY_GROUP_ZH,
+    GLOBAL_LOOT_LEGENDARY_SECTION_MAP,
     GLOBAL_LOOT_NOTE_ZH,
     GLOBAL_LOOT_REGION_FILTER_ALIASES,
     GLOBAL_LOOT_REGION_SLUGS,
@@ -13,6 +18,7 @@ from td2_config import (
 from td2_utils import to_utc8
 
 _ZERO_WIDTH_RE = re.compile(r'[\u200b-\u200d\u2060\ufeff]')
+_CP_COUNT_RE = re.compile(r'\(\s*(\d+)\s*CPs?\s*\)', re.IGNORECASE)
 
 
 def extract_global_loot_filter_keyword(event):
@@ -41,6 +47,28 @@ def resolve_global_loot_region(keyword):
         ):
             return region_en, region_zh
     return None, None
+
+
+def is_legendary_loot_filter(keyword):
+    """判断筛选词是否为“传奇”筛选（兼容大小写 legendary）。"""
+    normalized = normalize_region_keyword(keyword)
+    if not normalized:
+        return False
+    return any(normalize_region_keyword(item) == normalized
+               for item in GLOBAL_LOOT_LEGENDARY_FILTER_KEYWORDS)
+
+
+def extract_cp_count(raw_item):
+    """从条目文本中提取控制点数量，如 (3 CPs) -> 3；没有则返回 None。"""
+    match = _CP_COUNT_RE.search(str(raw_item or ''))
+    return int(match.group(1)) if match else None
+
+
+def format_cp_location(location, cp_count):
+    """把控制点数量追加到地点中文名后，例如 雾谷（3个控制点）。"""
+    if not cp_count:
+        return location
+    return f"{location}{GLOBAL_LOOT_CP_SUFFIX_FORMAT.format(count=cp_count)}"
 
 
 def region_slug(region_en):
@@ -143,6 +171,12 @@ def split_global_loot_item(raw_item, loot_lookup):
 
 def parse_global_target_loot(raw_text, *, equipment_group_cache, weapon_name_cache,
                              translations_cache, activity_cache):
+    """解析 ProtoTrack 每日全局目标掉落文本。
+
+    `regions` 仅包含四个常规区域；`Legendaries & CPs` 汇总区单独解析到
+    `legendary`，其中 Legendary Strongholds 与 Legendary Missions 合并为
+    “传奇任务”，White Tusk 分组显示为“白牙区域”，控制点数量追加中文后缀。
+    """
     equipment_map = normalized_name_map(equipment_group_cache)
     weapon_map = normalized_name_map(weapon_name_cache)
     translations_map = normalized_name_map(translations_cache)
@@ -159,9 +193,11 @@ def parse_global_target_loot(raw_text, *, equipment_group_cache, weapon_name_cac
         "last_updated": "",
         "source": "",
         "regions": [],
+        "legendary": None,
     }
     current_region = None
     current_section = None
+    in_legendary = False
 
     for raw_line in str(raw_text or '').lstrip('\ufeff').splitlines():
         line = raw_line.strip()
@@ -179,10 +215,22 @@ def parse_global_target_loot(raw_text, *, equipment_group_cache, weapon_name_cac
                     "sections": [],
                 }
                 context["regions"].append(current_region)
+                in_legendary = False
+                current_section = None
+            elif region_key == GLOBAL_LOOT_LEGENDARY_GROUP_EN:
+                current_region = {
+                    "name_zh": GLOBAL_LOOT_LEGENDARY_GROUP_ZH,
+                    "name_en": region_key,
+                    "note": "",
+                    "sections": [],
+                }
+                context["legendary"] = current_region
+                in_legendary = True
                 current_section = None
             else:
                 current_region = None
                 current_section = None
+                in_legendary = False
             continue
 
         meta_match = re.match(r'^(Date|Revision|Maps|Last updated|Source):\s*(.+)$', line)
@@ -207,27 +255,45 @@ def parse_global_target_loot(raw_text, *, equipment_group_cache, weapon_name_cac
         if line.startswith('- '):
             if current_section is None:
                 continue
-            location_en, loot_en, recommended = split_global_loot_item(line[2:].strip(), loot_lookup)
+            raw_item = line[2:].strip()
+            location_en, loot_en, recommended = split_global_loot_item(raw_item, loot_lookup)
             loot_zh = translate_global_loot(loot_en, equipment_map, weapon_map, translations_map)
-            current_section["items"].append({
-                "location": translate_global_mission(location_en, activity_map, translations_map),
+            location_zh = translate_global_mission(location_en, activity_map, translations_map)
+            item = {
+                "location": location_zh,
                 "location_en": location_en,
                 "loot": loot_zh,
                 "loot_en": loot_en,
                 "icon": loot_zh,
                 "recommended": recommended,
-            })
+            }
+            if in_legendary:
+                cp_count = extract_cp_count(raw_item)
+                if cp_count:
+                    item["location"] = format_cp_location(location_zh, cp_count)
+                    item["cp_count"] = cp_count
+            current_section["items"].append(item)
         elif line.endswith(':'):
             raw_section_key = line[:-1].strip()
-            section_key = GLOBAL_LOOT_SECTION_GROUP.get(raw_section_key, raw_section_key)
+            section_zh = None
+            if in_legendary:
+                section_info = GLOBAL_LOOT_LEGENDARY_SECTION_MAP.get(raw_section_key)
+                if section_info:
+                    section_key = section_info["name_en"]
+                    section_zh = section_info["name_zh"]
+                else:
+                    section_key = raw_section_key
+            else:
+                section_key = GLOBAL_LOOT_SECTION_GROUP.get(raw_section_key, raw_section_key)
             current_section = next(
                 (sec for sec in current_region["sections"] if sec["name_en"] == section_key),
                 None,
             )
             if current_section is None:
-                section_zh = (GLOBAL_LOOT_SECTION_ZH.get(section_key)
-                              or lookup_name_zh(section_key, translations_map)
-                              or section_key)
+                if section_zh is None:
+                    section_zh = (GLOBAL_LOOT_SECTION_ZH.get(section_key)
+                                  or lookup_name_zh(section_key, translations_map)
+                                  or section_key)
                 current_section = {"name_zh": section_zh, "name_en": section_key, "items": []}
                 current_region["sections"].append(current_section)
         else:

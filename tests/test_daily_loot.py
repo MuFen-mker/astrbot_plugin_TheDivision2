@@ -82,6 +82,8 @@ class DailyLootTests(unittest.TestCase):
         msg = out[0][1]
         self.assertIn('未找到区域「东京」', msg)
         self.assertIn('示例：/地皮 华盛顿', msg)
+        self.assertIn('传奇', msg)
+        self.assertIn('/地皮 传奇', msg)
         self.assertEqual(plugin.session.calls, [])
         self.assertEqual(plugin.rendered_html, [])
 
@@ -202,6 +204,120 @@ class DailyLootTests(unittest.TestCase):
             if item['loot_en'] == 'Alps Summit Armament'
         ]
         self.assertEqual(fallback_items[0]['loot'], '阿尔卑斯山峰军事')
+
+    def test_legendary_filter_merge_render_and_cache(self):
+        plugin = self.plugin
+        feed = make_global_feed(date_str=self.today, legendary=True)
+        plugin.session = FakeSession({
+            GLOBAL_URL: lambda: FakeResp(200, text=feed),
+            self.img_url: lambda: FakeResp(200, data=b'LEGENDARYIMG'),
+        })
+        out = asyncio.run(run_cmd(plugin.daily_global_loot(FakeEvent('/地皮 传奇'))))
+        cf, df = plugin._get_daily_cache_paths('global_target_loot_legendary')
+        self.assertEqual(cf.name, 'global_target_loot_legendary.jpg')
+        self.assertEqual(out, [('image', str(cf))])
+        self.assertEqual(cf.read_bytes(), b'LEGENDARYIMG')
+        self.assertEqual(df.read_text(encoding='utf-8'), self.today)
+        self.assertEqual(cf.with_suffix('.ver').read_text(encoding='utf-8'), '1')
+        self.assertEqual(len(plugin.session.calls), 2)
+        self.assertEqual(plugin.rendered_html[-1]['options'], {
+            'type': 'png', 'full_page': True, 'scale': 'css', 'omit_background': True,
+        })
+
+        html = plugin.rendered_html[-1]['html']
+        self.assertEqual(html.count('class="section-title"'), 1)
+        self.assertEqual(html.count('class="group-row"'), 2)
+        self.assertEqual(html.count('class="item-row'), 16)
+        self.assertEqual(html.count('class="item-row recommended"'), 5)
+        self.assertIn('传奇', html)
+        self.assertIn('Legendaries &amp; CPs', html)
+        self.assertIn('传奇任务', html)
+        self.assertIn('Legendary Missions', html)
+        self.assertIn('白牙区域', html)
+        self.assertIn('White Tusk Districts', html)
+        self.assertNotIn('Legendary Strongholds', html)
+        self.assertNotIn('Legendary Main Missions', html)
+        self.assertNotIn('White Tusk control points', html)
+
+        # Strongholds 合并进传奇任务，顺序在 Main Missions 之前
+        self.assertLess(html.index('国会大厦'), html.index('航空航天博物馆'))
+        self.assertLess(html.index('航空航天博物馆'), html.index('雾谷（3个控制点）'))
+        for text in (
+            '国会大厦', '区域联盟体育馆', '曼宁国家动物园', '罗斯福岛', '潮汐之潭',
+            '航空航天博物馆', '华盛顿大酒店', '航天局总部', '观点博物馆',
+            '雾谷（3个控制点）', '西波托马克公园（3个控制点）', '东区广场（2个控制点）',
+            '东下城区（1个控制点）', '联邦三角（1个控制点）', '司法广场（1个控制点）',
+            '西南区（1个控制点）',
+            '先锋部队', '中国光能工业公司', '哈布斯堡禁卫', '射手步枪',
+            '道格拉斯与哈定企业', '先驱工业', '芳心终结者', '沃克与哈里斯企业',
+            '捷克出产自律组织', '贝尔斯通军火', '轻机枪', '闪亮猴子装备',
+            '破碎点', '步枪', '侦察兵 Sp. z o.o.', '枪套',
+        ):
+            self.assertIn(text, html)
+
+        # 缓存命中不再请求；英文别名同样命中
+        plugin.session = FakeSession({})
+        out = asyncio.run(run_cmd(plugin.daily_global_loot(FakeEvent('/每日掉落 legendary'))))
+        self.assertEqual(out, [('image', str(cf))])
+        self.assertEqual(plugin.session.calls, [])
+        self.assertEqual(len(plugin.rendered_html), 1)
+
+    def test_legendary_cache_isolated_and_default_scope_unchanged(self):
+        plugin = self.plugin
+        cf_full, df_full = plugin._get_daily_cache_paths('global_target_loot')
+        cf_full.write_bytes(b'FULLCACHE')
+        df_full.write_text(self.today, encoding='utf-8')
+        cf_full.with_suffix('.ver').write_text('1', encoding='utf-8')
+        cf_wa, df_wa = plugin._get_daily_cache_paths('global_target_loot_washington_dc')
+        cf_wa.write_bytes(b'WACACHE')
+        df_wa.write_text(self.today, encoding='utf-8')
+        cf_wa.with_suffix('.ver').write_text('1', encoding='utf-8')
+
+        feed = make_global_feed(date_str=self.today, legendary=True)
+        plugin.session = FakeSession({
+            GLOBAL_URL: lambda: FakeResp(200, text=feed),
+            self.img_url: lambda: FakeResp(200, data=b'LEGENDARYIMG'),
+        })
+        out = asyncio.run(run_cmd(plugin.daily_global_loot(FakeEvent('/地皮 传奇'))))
+        cf_leg, _ = plugin._get_daily_cache_paths('global_target_loot_legendary')
+        self.assertEqual(out, [('image', str(cf_leg))])
+        self.assertEqual(cf_full.read_bytes(), b'FULLCACHE')
+        self.assertEqual(cf_wa.read_bytes(), b'WACACHE')
+        self.assertEqual(cf_leg.read_bytes(), b'LEGENDARYIMG')
+
+        plugin.session = FakeSession({})
+        out = asyncio.run(run_cmd(plugin.daily_global_loot(FakeEvent('/每日掉落'))))
+        self.assertEqual(out, [('image', str(cf_full))])
+        out = asyncio.run(run_cmd(plugin.daily_global_loot(FakeEvent('/地皮 华盛顿'))))
+        self.assertEqual(out, [('image', str(cf_wa))])
+        self.assertEqual(plugin.session.calls, [])
+
+        # 默认全量即使数据源包含传奇块，也只显示四个区域，不生成传奇缓存
+        reset_cache()
+        plugin.session = FakeSession({
+            GLOBAL_URL: lambda: FakeResp(200, text=feed),
+            self.img_url: lambda: FakeResp(200, data=b'FULLIMG'),
+        })
+        out = asyncio.run(run_cmd(plugin.daily_global_loot(FakeEvent('/每日掉落'))))
+        self.assertEqual(out, [('image', str(cf_full))])
+        html = plugin.rendered_html[-1]['html']
+        self.assertEqual(html.count('class="section-title"'), 4)
+        self.assertNotIn('传奇任务', html)
+        self.assertNotIn('白牙区域', html)
+        self.assertFalse(cf_leg.exists())
+
+    def test_legendary_missing_block_error(self):
+        plugin = self.plugin
+        plugin.session = FakeSession({
+            GLOBAL_URL: lambda: FakeResp(200, text=make_global_feed(date_str=self.today)),
+        })
+        out = asyncio.run(run_cmd(plugin.daily_global_loot(FakeEvent('/地皮 传奇'))))
+        self.assertEqual(out, [('plain', '当前数据源未找到「传奇」分组数据，请稍后重试')])
+        self.assertEqual(plugin.rendered_html, [])
+        self.assertEqual(len(plugin.session.calls), 1)
+        cf_leg, df_leg = plugin._get_daily_cache_paths('global_target_loot_legendary')
+        self.assertFalse(cf_leg.exists())
+        self.assertFalse(df_leg.exists())
 
 
 if __name__ == '__main__':

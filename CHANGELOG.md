@@ -2,6 +2,13 @@
 
 本项目遵循「赛季版本 + 修订号」的命名方式，如 `Y8S3`、`Y8S3.3`、`Y8S2Fix11`。
 
+## Y8S4.1Fix14（2026-12）
+
+- **每日掉落新增“传奇”筛选**：`/每日掉落 传奇`（别名 `/地皮 传奇`）展示数据源顶部的 `Legendaries & CPs` 分组，使用独立缓存 `global_target_loot_legendary.jpg`，不影响默认全量图与四个区域筛选。
+- **传奇分组归并与中文化**：顶部区域标题显示“传奇”；`Legendary Strongholds` 合并进 `Legendary Missions` 并统一显示为“传奇任务”；`White Tusk control points (Legendary Open World)` / `White Tusk Districts` 显示为“白牙区域”。
+- **控制点数量中文化**：传奇白牙区域条目显示为“雾谷（3个控制点）”等中文格式；地点与掉落继续沿用数据库翻译。
+- **测试**：新增传奇筛选识别、分组归并顺序、控制点后缀、独立缓存隔离、缺失传奇块提示及默认范围不变等回归用例。
+
 ## Y8S4.1Fix13（2026-12）
 
 - **模块化重构**：将配置、时间与原子写入、每日缓存、数据库路径、玩家统计上下文、目标掉落/轮换解析、模板渲染抽取为 `td2_config.py`、`td2_utils.py`、`td2_cache.py`、`td2_db.py`、`td2_stats.py`、`td2_loot.py`、`td2_render.py`；`main.py` 保留插件入口、命令编排与既有外部测试依赖的兼容别名。

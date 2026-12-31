@@ -272,7 +272,7 @@ def reset_cache():
     shutil.rmtree(cache_dir(), ignore_errors=True)
 
 
-def make_global_feed(regions=None, date_str='2026-12-30'):
+def make_global_feed(regions=None, date_str='2026-12-30', legendary=False):
     markers = {
         'Washington, D.C.': 'WASHINGTON',
         'New York': 'NEWYORK',
@@ -287,6 +287,29 @@ def make_global_feed(regions=None, date_str='2026-12-30'):
         'Last updated: 2026-12-30 08:00 UTC',
         'Source: ProtoTrack.gg',
     ]
+    if legendary:
+        lines += [
+            '', '=== Legendaries & CPs ===',
+            'Legendary Strongholds:',
+            '- Capitol Building: Tip of the Spear',
+            '- District Union Arena: China Light Industries Corporation',
+            '- Manning National Zoo: Habsburg Guard',
+            '- Roosevelt Island: Marksman Rifles',
+            '- Tidal Basin: Douglas & Harding',
+            'Legendary Main Missions:',
+            '- Air & Space Museum: Uzina Getica',
+            '- Grand Washington Hotel: Heartbreaker ⭐',
+            '- Space Administration HQ: Walker, Harris & Co. ⭐',
+            '- ViewPoint Museum: Česká Výroba s.r.o. ⭐',
+            'White Tusk control points (Legendary Open World):',
+            '- Foggy Bottom (3 CPs): Belstone Armory',
+            '- West Potomac Park (3 CPs): Light Machine Guns ⭐',
+            '- East Mall (2 CPs): Shiny Monkey Gear',
+            '- Downtown East (1 CP): Breaking Point',
+            '- Federal Triangle (1 CP): Rifles ⭐',
+            '- Judiciary Square (1 CP): Zwiadowka Sp. z o.o.',
+            '- Southwest (1 CP): Holsters',
+        ]
     for region in regions:
         marker = markers[region]
         lines += ['', f'=== {region} ===', 'Missions:', f'- {marker}_LOC: {marker}_LOOT']

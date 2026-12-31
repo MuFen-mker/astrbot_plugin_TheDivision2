@@ -106,3 +106,16 @@ GLOBAL_LOOT_NOTE_ZH = {
     "Central Park area: player-selected loot. The main mission rotates daily.":
         "中央公园区域：玩家自选掉落，主线任务每日轮换。",
 }
+
+GLOBAL_LOOT_LEGENDARY_CACHE_NAME = "global_target_loot_legendary"
+GLOBAL_LOOT_LEGENDARY_FILTER_KEYWORDS = {"传奇", "legendary"}
+GLOBAL_LOOT_LEGENDARY_GROUP_EN = "Legendaries & CPs"
+GLOBAL_LOOT_LEGENDARY_GROUP_ZH = "传奇"
+GLOBAL_LOOT_LEGENDARY_SECTION_MAP = {
+    "Legendary Strongholds": {"name_zh": "传奇任务", "name_en": "Legendary Missions"},
+    "Legendary Main Missions": {"name_zh": "传奇任务", "name_en": "Legendary Missions"},
+    "Legendary Missions": {"name_zh": "传奇任务", "name_en": "Legendary Missions"},
+    "White Tusk control points (Legendary Open World)": {"name_zh": "白牙区域", "name_en": "White Tusk Districts"},
+    "White Tusk Districts": {"name_zh": "白牙区域", "name_en": "White Tusk Districts"},
+}
+GLOBAL_LOOT_CP_SUFFIX_FORMAT = "（{count}个控制点）"
