@@ -261,7 +261,7 @@
                         <div class="talent-info-small">
                             <div class="talent-name-small">{{ talent.name_zh }}</div>
                             <div class="talent-eng-small">{{ talent.name_en }}</div>
-                            <div class="talent-desc-small">{{ talent.description }}</div>
+                            <div class="talent-desc-small">{{ talent.description|safe }}</div>
                         </div>
                     </div>
                     {% endfor %}

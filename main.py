@@ -107,7 +107,7 @@ class TheDivision2Plugin(Star):
             full_path = os.path.join(PLUGIN_DIR, path)
             try:
                 with open(full_path, "r", encoding="utf-8") as f:
-                    self.templates[name] = Template(f.read())
+                    self.templates[name] = Template(f.read(), autoescape=True)
                 logger.debug(f"模板 {name} 加载成功")
             except FileNotFoundError:
                 logger.error(f"模板文件未找到: {full_path}")

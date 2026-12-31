@@ -517,7 +517,7 @@
         {% for line in set_bonus.lines %}
         <div class="set-line">
             <span class="set-piece">{{ set_bonus.start_num + loop.index0 }}件：</span>
-            <span class="set-text">{{ line }}</span>
+            <span class="set-text">{{ line|safe }}</span>
         </div>
         {% endfor %}
     </div>
@@ -537,7 +537,7 @@
             <div class="talent-info-small">
                 <div class="talent-name-small">{{ talent.name_zh }}</div>
                 <div class="talent-eng-small">{{ talent.name_en or '' }}</div>
-                <div class="talent-desc-small">{{ talent.description or '暂无描述' }}</div>
+                <div class="talent-desc-small">{{ (talent.description or '暂无描述')|safe }}</div>
             </div>
         </div>
         {% endfor %}

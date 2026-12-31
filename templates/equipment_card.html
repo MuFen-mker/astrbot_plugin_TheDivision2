@@ -420,7 +420,7 @@
             {% if line.strip() %}
             <div class="effect-line">
                 <span class="effect-piece">{{ start_num + loop.index0 }}件：</span>
-                <span class="effect-text">{{ line }}</span>
+                <span class="effect-text">{{ line|safe }}</span>
             </div>
             {% endif %}
         {% endfor %}
@@ -444,7 +444,7 @@
                     <div class="talent-label-small">{{ talent.label }}</div>
                     <div class="talent-name-small">{{ talent.name_zh }}</div>
                     <div class="talent-eng-small">{{ talent.name_en or '' }}</div>
-                    <div class="talent-desc-small">{{ talent.description or '暂无描述' }}</div>
+                    <div class="talent-desc-small">{{ (talent.description or '暂无描述')|safe }}</div>
                 </div>
             </div>
             {% endfor %}

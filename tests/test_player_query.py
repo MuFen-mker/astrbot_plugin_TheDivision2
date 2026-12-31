@@ -170,6 +170,34 @@ class PlayerQueryTests(unittest.TestCase):
         self.assertIn('&lt;b&gt;x&lt;/b&gt;', html)
         self.assertNotIn('<b>x</b>', html)
 
+    def test_template_autoescape_and_trusted_html(self):
+        filter_tpl = Template(
+            (PROJECT / 'templates' / 'equipment_filter_card.html').read_text(encoding='utf-8'),
+            autoescape=True,
+        )
+        html = filter_tpl.render(
+            keyword='<b>x</b>', matched=[], total=1, truncated=False,
+            items=[{
+                'type': '品牌', 'name_zh': '<i>名</i>', 'start_num': 1,
+                'effect_lines': ['<span class="td2-val">+10%</span> 伤害'],
+            }],
+        )
+        self.assertIn('&lt;b&gt;x&lt;/b&gt;', html)
+        self.assertIn('&lt;i&gt;名&lt;/i&gt;', html)
+        self.assertIn('<span class="td2-val">+10%</span> 伤害', html)
+
+        talent_tpl = Template(
+            (PROJECT / 'templates' / 'talent_card.html').read_text(encoding='utf-8'),
+            autoescape=True,
+        )
+        html = talent_tpl.render(talent={
+            'name': '<b>名</b>', 'eng_name': '<i>en</i>', 'icon_url': '', 'type': '全武器',
+            'description': '<span class="td2-val">15%</span> 伤害',
+        })
+        self.assertIn('&lt;b&gt;名&lt;/b&gt;', html)
+        self.assertIn('&lt;i&gt;en&lt;/i&gt;', html)
+        self.assertIn('<span class="td2-val">15%</span> 伤害', html)
+
 
 if __name__ == '__main__':
     unittest.main()

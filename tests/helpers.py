@@ -245,7 +245,7 @@ def make_plugin(api_base_url='http://test/api'):
         'global_target_loot': 'templates/global_target_loot.html',
     }
     plugin.templates = {
-        name: Template((PROJECT / path).read_text(encoding='utf-8'))
+        name: Template((PROJECT / path).read_text(encoding='utf-8'), autoescape=True)
         for name, path in template_files.items()
     }
     _load_db_caches(plugin)
