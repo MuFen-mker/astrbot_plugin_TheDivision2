@@ -1975,18 +1975,33 @@ class TheDivision2Plugin(Star):
             yield event.image_result(img_url)
 
     
-    @filter.command("每日掉落")
+    @filter.command("每日掉落", alias={"地皮"})
     async def daily_global_loot(self, event: AstrMessageEvent):
-        """获取每日全局目标掉落长图（缓存策略同 /恶化）"""
-        cache_file, cache_date_file = self._get_daily_cache_paths("global_target_loot")
+        """获取每日全局目标掉落长图；可按区域筛选，例如 /地皮 华盛顿（缓存策略同 /恶化）"""
+        filter_keyword = self._extract_global_loot_filter_keyword(event)
+        filter_region_en = ""
+        filter_region_zh = ""
+        if filter_keyword:
+            filter_region_en, filter_region_zh = self._resolve_global_loot_region(filter_keyword)
+            if not filter_region_en:
+                available = "、".join(self._GLOBAL_LOOT_REGION_ZH.values())
+                yield event.plain_result(
+                    f"未找到区域「{filter_keyword}」，可用区域：{available}\n示例：/地皮 华盛顿"
+                )
+                return
+
+        cache_name = "global_target_loot"
+        if filter_region_en:
+            cache_name = f"global_target_loot_{self._global_loot_region_slug(filter_region_en)}"
+        cache_file, cache_date_file = self._get_daily_cache_paths(cache_name)
         use_cache, today_str = self._check_daily_cache(cache_file, cache_date_file)
 
         # ---------- 1. 判断是否使用缓存 ----------
         if use_cache:
-            logger.info("使用缓存的每日掉落图片")
+            logger.info(f"使用缓存的每日掉落图片（区域：{filter_region_zh or '全部'}）")
             yield event.image_result(str(cache_file))
             return
-        logger.info("每日掉落缓存未命中，重新获取数据")
+        logger.info(f"每日掉落缓存未命中，重新获取数据（区域：{filter_region_zh or '全部'}）")
 
         # ---------- 2. 获取远程数据 ----------
         url = "https://prototrack.gg/target-loot/global-target-loot-current.txt"
@@ -2001,11 +2016,24 @@ class TheDivision2Plugin(Star):
             yield event.plain_result("网络错误，请稍后重试")
             return
 
-        # ---------- 3. 解析与渲染 ----------
+        # ---------- 3. 解析、筛选与渲染 ----------
         ctx = self.parse_global_target_loot(text)
         if not ctx.get("regions"):
             yield event.plain_result("未能解析到有效数据，请检查数据源")
             return
+
+        if filter_region_en:
+            matched_region = next(
+                (region for region in ctx["regions"] if region.get("name_en") == filter_region_en),
+                None,
+            )
+            if not matched_region:
+                available = self._global_loot_available_regions_text(ctx.get("regions"))
+                yield event.plain_result(
+                    f"当前数据源未找到区域「{filter_region_zh}」的掉落数据，可用区域：{available}"
+                )
+                return
+            ctx["regions"] = [matched_region]
 
         template = self.templates.get("global_target_loot")
         if not template:
@@ -2039,6 +2067,29 @@ class TheDivision2Plugin(Star):
         "Brooklyn": "布鲁克林",
         "Central Park": "中央公园",
     }
+    _GLOBAL_LOOT_REGION_SLUGS = {
+        "Washington, D.C.": "washington_dc",
+        "New York": "new_york",
+        "Brooklyn": "brooklyn",
+        "Central Park": "central_park",
+    }
+    _GLOBAL_LOOT_REGION_FILTER_ALIASES = {
+        "华盛顿": "Washington, D.C.",
+        "华盛顿特区": "Washington, D.C.",
+        "华盛顿dc": "Washington, D.C.",
+        "washington": "Washington, D.C.",
+        "washington dc": "Washington, D.C.",
+        "washington, d.c.": "Washington, D.C.",
+        "washingtondc": "Washington, D.C.",
+        "纽约": "New York",
+        "new york": "New York",
+        "newyork": "New York",
+        "布鲁克林": "Brooklyn",
+        "brooklyn": "Brooklyn",
+        "中央公园": "Central Park",
+        "central park": "Central Park",
+        "centralpark": "Central Park",
+    }
     _GLOBAL_LOOT_SECTION_GROUP = {
         "Strongholds": "Missions",
         "Missions": "Missions",
@@ -2056,6 +2107,57 @@ class TheDivision2Plugin(Star):
             "中央公园区域：玩家自选掉落，主线任务每日轮换。",
     }
     _ZERO_WIDTH_RE = re.compile(r'[\u200b-\u200d\u2060\ufeff]')
+
+    @staticmethod
+    def _extract_global_loot_filter_keyword(event):
+        """从原始消息中提取 /每日掉落 或 /地皮 后的区域筛选词"""
+        text = str(getattr(event, "message_str", "") or "").strip()
+        match = re.search(r'(?:每日掉落|地皮)(?:\s+(.+))?$', text)
+        if not match:
+            return ""
+        return (match.group(1) or "").strip()
+
+    @staticmethod
+    def _normalize_global_loot_region_keyword(keyword):
+        """区域筛选词归一化：忽略大小写、空白和常见中英文标点"""
+        return re.sub(r'[\s,，.。:：]+', '', str(keyword or '').strip().lower())
+
+    @classmethod
+    def _resolve_global_loot_region(cls, keyword):
+        """把筛选词解析为 (规范英文区域键, 中文区域名)；未匹配返回 (None, None)"""
+        normalized = cls._normalize_global_loot_region_keyword(keyword)
+        if not normalized:
+            return None, None
+        for alias, region_en in cls._GLOBAL_LOOT_REGION_FILTER_ALIASES.items():
+            if cls._normalize_global_loot_region_keyword(alias) == normalized:
+                return region_en, cls._GLOBAL_LOOT_REGION_ZH.get(region_en, region_en)
+        for region_en, region_zh in cls._GLOBAL_LOOT_REGION_ZH.items():
+            if normalized in (
+                cls._normalize_global_loot_region_keyword(region_en),
+                cls._normalize_global_loot_region_keyword(region_zh),
+            ):
+                return region_en, region_zh
+        return None, None
+
+    @classmethod
+    def _global_loot_region_slug(cls, region_en):
+        slug = cls._GLOBAL_LOOT_REGION_SLUGS.get(region_en)
+        if slug:
+            return slug
+        return re.sub(r'[^a-z0-9]+', '_', str(region_en or '').lower()).strip('_') or 'region'
+
+    @classmethod
+    def _global_loot_available_regions_text(cls, regions=None):
+        if regions:
+            names = [
+                str(region.get("name_zh") or region.get("name_en") or "").strip()
+                for region in regions
+                if isinstance(region, dict)
+            ]
+            names = [name for name in names if name]
+            if names:
+                return "、".join(names)
+        return "、".join(cls._GLOBAL_LOOT_REGION_ZH.values())
 
     @classmethod
     def _normalize_target_name(cls, name):
