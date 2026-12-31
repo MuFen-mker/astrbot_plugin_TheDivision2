@@ -249,6 +249,7 @@ def make_plugin(api_base_url='http://test/api'):
         for name, path in template_files.items()
     }
     _load_db_caches(plugin)
+    plugin.render_service = mod.RenderService(plugin)
     plugin.rendered_html = []
     plugin.render_url = 'http://fake/render.png'
     plugin._fail_render = False

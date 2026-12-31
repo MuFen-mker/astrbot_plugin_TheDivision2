@@ -3,7 +3,6 @@ from astrbot.api.star import Context, Star
 from astrbot.api import logger, AstrBotConfig 
 from jinja2 import Template
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
 import time
@@ -13,58 +12,83 @@ import asyncio
 import os
 import aiosqlite
 import difflib
-import tempfile
+import sys
 from urllib.parse import quote
 
-WEEKLY_VENDORS_URL = "https://raw.githubusercontent.com/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI/refs/heads/main/weekly_vendors.json"
-WEEKLY_CACHE_RETRY_SECONDS = 1800
-WEEKLY_CACHE_META_FILENAME = "weekly_vendor_meta.json"
-BEIJING_TZ = timezone(timedelta(hours=8))
+PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
+if PLUGIN_DIR not in sys.path:
+    sys.path.insert(0, PLUGIN_DIR)
 
+from td2_cache import daily_cache_paths, daily_cache_version, invalidate_stale_daily_cache
+from td2_config import (
+    API_TIMEOUT,
+    FEED_TIMEOUT,
+    GLOBAL_LOOT_NOTE_ZH,
+    GLOBAL_LOOT_REGION_FILTER_ALIASES,
+    GLOBAL_LOOT_REGION_SLUGS,
+    GLOBAL_LOOT_REGION_ZH,
+    GLOBAL_LOOT_SECTION_GROUP,
+    GLOBAL_LOOT_SECTION_ZH,
+    IMAGE_DOWNLOAD_TIMEOUT,
+    PLATFORM_ALIASES,
+    PLATFORM_GAME_IDS,
+    PNG_RENDER_OPTIONS,
+    PROTOTRACK_GLOBAL_LOOT_URL,
+    PROTOTRACK_ROTATION_URL,
+    TEMPLATE_FILES,
+    WEEKLY_CACHE_META_FILENAME,
+    WEEKLY_CACHE_RETRY_SECONDS,
+    WEEKLY_JSON_TIMEOUT,
+    WEEKLY_RENDER_OPTIONS,
+    WEEKLY_VENDORS_URL,
+)
+from td2_db import DB_PATH, PLUGIN_ROOT
+from td2_loot import (
+    available_regions_text,
+    extract_global_loot_filter_keyword,
+    lookup_name_zh,
+    normalize_region_keyword,
+    normalize_target_name,
+    normalized_name_map,
+    parse_daily_rotation,
+    parse_global_target_loot as parse_global_target_loot_text,
+    region_slug,
+    resolve_global_loot_region,
+    split_global_loot_item,
+    target_name_candidates,
+    translate_global_loot,
+    translate_global_mission,
+)
+from td2_render import RenderService
+from td2_stats import build_player_info_data, weapon_family_kills
+from td2_utils import (
+    BEIJING_TZ,
+    atomic_write_bytes,
+    atomic_write_text,
+    beijing_now,
+    to_utc8,
+    weekly_expiry_timestamp,
+)
 
-def _weekly_expiry_timestamp(data):
-    """Return the UTC epoch expiry timestamp for a weekly vendor payload."""
-    meta = data.get("meta") if isinstance(data, dict) else None
-    if not isinstance(meta, dict):
-        meta = {}
-    try:
-        value = meta.get("week_end_ts")
-        if value is not None:
-            return float(value)
-    except (TypeError, ValueError):
-        pass
-    week = str(meta.get("week") or "").strip()
-    try:
-        start = datetime.strptime(week, "%Y-%m-%d").replace(tzinfo=timezone.utc).replace(hour=8, minute=0, second=0, microsecond=0)
-        return (start + timedelta(days=7)).timestamp()
-    except (TypeError, ValueError):
-        return time.time() + 3600
-
-
-def _atomic_write_bytes(path, data):
-    """同目录临时文件 + os.replace，避免缓存文件出现半写状态"""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
-
-
-def _atomic_write_text(path, text, encoding="utf-8"):
-    _atomic_write_bytes(path, str(text).encode(encoding))
+# 兼容既有外部测试与历史调用方对模块级辅助函数的引用
+_weekly_expiry_timestamp = weekly_expiry_timestamp
+_atomic_write_bytes = atomic_write_bytes
+_atomic_write_text = atomic_write_text
 
 
 class TheDivision2Plugin(Star):
+    @property
+    def render_service(self):
+        service = getattr(self, "_render_service", None)
+        if service is None:
+            service = RenderService(self)
+            self._render_service = service
+        return service
+
+    @render_service.setter
+    def render_service(self, value):
+        self._render_service = value
+
     def __init__(self, context: Context, config: AstrBotConfig = None):
         super().__init__(context)
         self.plugin_dir_name = os.path.basename(os.path.dirname(__file__))
@@ -79,19 +103,8 @@ class TheDivision2Plugin(Star):
 
         # ---------- 性能优化：预加载模板 ----------
         self.templates = {}
-        template_files = {
-            "player_info": "templates/player_info.html",
-            "talent_card": "templates/talent_card.html",
-            "weapon_card": "templates/weapon_card.html",
-            "equipment_card": "templates/equipment_card.html",
-            "gear_card": "templates/gear_card.html",
-            "weekly_report": "templates/weekly_report.html",
-            "daily_rotation": "templates/daily_rotation.html",
-            "equipment_filter_card": "templates/equipment_filter_card.html",
-            "global_target_loot": "templates/global_target_loot.html",
-        }
-        for name, path in template_files.items():
-            full_path = os.path.join(os.path.dirname(__file__), path)
+        for name, path in TEMPLATE_FILES.items():
+            full_path = os.path.join(PLUGIN_DIR, path)
             try:
                 with open(full_path, "r", encoding="utf-8") as f:
                     self.templates[name] = Template(f.read())
@@ -99,6 +112,7 @@ class TheDivision2Plugin(Star):
             except FileNotFoundError:
                 logger.error(f"模板文件未找到: {full_path}")
                 self.templates[name] = None
+        self.render_service = RenderService(self)
 
         # ---------- 性能优化：异步预加载名称列表 ----------
         self.name_cache = None  # 未加载状态
@@ -120,7 +134,7 @@ class TheDivision2Plugin(Star):
         self.equipment_effect_index = self._load_equipment_effect_index_sync()
 
     async def _load_weapon_attributes_map_async(self):
-        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        db_path = str(DB_PATH)
         if not os.path.exists(db_path):
             self.weapon_attributes_map = {}
             return
@@ -148,7 +162,7 @@ class TheDivision2Plugin(Star):
 
     async def _load_name_cache_async(self):
         """异步加载所有名称到内存缓存"""
-        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        db_path = str(DB_PATH)
         if not os.path.exists(db_path):
             self.name_cache = {"talent": [], "weapon": [], "gear": [], "equipment_group": []}
             return
@@ -181,7 +195,7 @@ class TheDivision2Plugin(Star):
     #天赋查询方法
     async def get_talent_data(self, talent_name: str):
         """根据天赋名称（中文或英文）从 data/data.db 中查询完整信息（异步）"""
-        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        db_path = str(DB_PATH)
         if not os.path.exists(db_path):
             logger.error(f"数据库文件不存在: {db_path}")
             return None
@@ -324,24 +338,7 @@ class TheDivision2Plugin(Star):
         以及按 npcFaction 拆分的 weaponFactionKills.weaponFamily.<family>.npcFaction.*。
         直接值存在时优先，避免重复计数。
         """
-        if not isinstance(stats_obj, dict):
-            return 0
-        direct = stats_obj.get(f"weaponFamilyKills.weaponFamily.{family}")
-        if isinstance(direct, dict) and direct.get("value") is not None:
-            return int(self.parse_number(direct.get("value")))
-        for prefix in (
-            f"weaponFactionKills.weaponFamily.{family}.npcFaction.",
-            f"weaponFamilyKills.weaponFamily.{family}.npcFaction.",
-        ):
-            total = 0.0
-            matched = False
-            for key, value in stats_obj.items():
-                if isinstance(key, str) and key.startswith(prefix) and isinstance(value, dict):
-                    total += self.parse_number(value.get("value"))
-                    matched = True
-            if matched:
-                return int(total)
-        return 0
+        return weapon_family_kills(stats_obj, family, self.parse_number)
 
     # ==================== 搜索建议辅助方法 ====================
     def _get_suggestions(self, table: str, keyword: str, limit: int = 5) -> list:
@@ -399,7 +396,7 @@ class TheDivision2Plugin(Star):
     #武器查询方法
     async def get_weapon_by_name(self, weapon_name: str):
         weapon_name = weapon_name.strip()
-        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        db_path = str(DB_PATH)
 
         async with aiosqlite.connect(db_path) as conn:
             conn.row_factory = aiosqlite.Row
@@ -501,7 +498,7 @@ class TheDivision2Plugin(Star):
 
     async def get_talents_by_weapon_name(self, weapon_name: str):
         """根据武器名称获取天赋"""
-        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        db_path = str(DB_PATH)
         talents = []
         async with aiosqlite.connect(db_path) as conn:
             conn.row_factory = aiosqlite.Row
@@ -519,7 +516,7 @@ class TheDivision2Plugin(Star):
     #品牌查询方法
     async def get_equipment_full_data(self, name: str):
         """根据名称或别名查询装备完整信息（包括天赋列表）"""
-        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        db_path = str(DB_PATH)
         async with aiosqlite.connect(db_path) as conn:
             conn.row_factory = aiosqlite.Row
             # 1. 精确匹配
@@ -630,7 +627,7 @@ class TheDivision2Plugin(Star):
     def _load_activity_cache_sync(self):
         """同步加载 activity 表到内存字典"""
         import sqlite3
-        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        db_path = str(DB_PATH)
         if not os.path.exists(db_path):
             logger.warning(f"数据库文件不存在，activity 缓存为空: {db_path}")
             return {}
@@ -655,7 +652,7 @@ class TheDivision2Plugin(Star):
     def _load_translations_cache_sync(self):
         """同步加载 translations 表到内存字典"""
         import sqlite3
-        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        db_path = str(DB_PATH)
         if not os.path.exists(db_path):
             logger.warning(f"数据库文件不存在，translations 缓存为空: {db_path}")
             return {}
@@ -709,7 +706,7 @@ class TheDivision2Plugin(Star):
     def _load_equipment_group_cache_sync(self):
         """同步加载 equipment_group 表到内存字典 (name_en -> name_zh)"""
         import sqlite3
-        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        db_path = str(DB_PATH)
         if not os.path.exists(db_path):
             return {}
         conn = sqlite3.connect(db_path)
@@ -726,7 +723,7 @@ class TheDivision2Plugin(Star):
     def _load_weapon_name_cache_sync(self):
         """同步加载 weapon 表 name_en -> name_zh，用于目标掉落翻译"""
         import sqlite3
-        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        db_path = str(DB_PATH)
         if not os.path.exists(db_path):
             return {}
         conn = sqlite3.connect(db_path)
@@ -742,7 +739,7 @@ class TheDivision2Plugin(Star):
 
     def _load_attribute_aliases_sync(self):
         """同步加载属性别名映射 (别名 -> 标准属性名)"""
-        alias_path = os.path.join(os.path.dirname(__file__), "attribute_aliases.json")
+        alias_path = str(PLUGIN_ROOT / "attribute_aliases.json")
         try:
             with open(alias_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -762,7 +759,7 @@ class TheDivision2Plugin(Star):
         """
         import sqlite3
         empty = {"rows": {}, "index": {}}
-        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        db_path = str(DB_PATH)
         if not os.path.exists(db_path):
             logger.warning(f"数据库文件不存在，套装加成索引为空: {db_path}")
             return empty
@@ -861,35 +858,21 @@ class TheDivision2Plugin(Star):
     # ==================== 每日图片缓存与时间转换 ====================
     def _get_daily_cache_paths(self, cache_name):
         """返回缓存图片与日期文件路径（与 /恶化 共用缓存目录）"""
-        cache_dir = Path(get_astrbot_data_path()) / "plugin_data" / self.plugin_dir_name / "cache"
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        return cache_dir / f"{cache_name}.jpg", cache_dir / f"{cache_name}.date"
+        return daily_cache_paths(get_astrbot_data_path(), self.plugin_dir_name, cache_name)
 
     @staticmethod
     def _beijing_now():
         """固定东八区当前时间，避免日缓存边界依赖服务器本地时区"""
-        return datetime.now(BEIJING_TZ)
+        return beijing_now()
 
     @staticmethod
     def _daily_cache_version(cache_name):
         """每日图片缓存版本；模板/解析逻辑变更时递增对应版本"""
-        return "2" if cache_name == "daily_rotation" else "1"
+        return daily_cache_version(cache_name)
 
     def _invalidate_stale_daily_cache(self, cache_file, cache_date_file, cache_version):
         """缓存版本不匹配时清理旧图/日期，返回版本文件路径"""
-        cache_ver_file = cache_file.with_suffix(".ver")
-        if cache_file.exists():
-            cached_version = cache_ver_file.read_text(encoding="utf-8").strip() if cache_ver_file.exists() else ""
-            if cached_version != cache_version:
-                try:
-                    cache_file.unlink()
-                    if cache_date_file.exists():
-                        cache_date_file.unlink()
-                    if cache_ver_file.exists():
-                        cache_ver_file.unlink()
-                except OSError as e:
-                    logger.warning(f"清理旧版每日缓存失败: {e}")
-        return cache_ver_file
+        return invalidate_stale_daily_cache(cache_file, cache_date_file, cache_version, logger=logger)
 
     def _check_daily_cache(self, cache_file, cache_date_file):
         """与 /恶化 相同的缓存判定：当天缓存直接用；16:00 前旧缓存也先用（北京时间）"""
@@ -909,7 +892,7 @@ class TheDivision2Plugin(Star):
     async def _save_image_cache(self, img_url, cache_file, cache_date_file, today_str, label):
         """下载渲染图并写入缓存；成功返回 True，失败返回 False"""
         try:
-            async with self.session.get(img_url, timeout=15) as resp:
+            async with self.session.get(img_url, timeout=IMAGE_DOWNLOAD_TIMEOUT) as resp:
                 if resp.status == 200:
                     _atomic_write_bytes(cache_file, await resp.read())
                     _atomic_write_text(cache_date_file, today_str)
@@ -927,37 +910,7 @@ class TheDivision2Plugin(Star):
         UTC 与东八区使用固定偏移，不依赖系统 tzdata；Europe/Paris 优先使用 ZoneInfo，
         缺失 tzdata 时按欧盟夏令时规则兜底，避免运行环境缺 tzdata 时原样显示未转换时间。
         """
-        try:
-            value = str(raw).strip()
-            parse_fmt = fmt
-            if parse_fmt.endswith(" UTC"):
-                parse_fmt = parse_fmt[:-4]
-                if value.upper().endswith(" UTC"):
-                    value = value[:-4].strip()
-            dt = datetime.strptime(value, parse_fmt)
-            utc8 = BEIJING_TZ
-            if source_tz.upper() == "UTC":
-                tz = timezone.utc
-            elif source_tz in ("Asia/Shanghai", "UTC+8"):
-                tz = utc8
-            else:
-                try:
-                    from zoneinfo import ZoneInfo
-                    tz = ZoneInfo(source_tz)
-                except Exception:
-                    if source_tz != "Europe/Paris":
-                        raise
-                    # 欧盟夏令时：3 月最后一个周日 02:00 至 10 月最后一个周日 03:00
-                    def _last_sunday(year, month):
-                        last_day = datetime(year, month, 31)
-                        return last_day.replace(day=31 - (last_day.weekday() + 1) % 7)
-
-                    dst_start = _last_sunday(dt.year, 3).replace(hour=2)
-                    dst_end = _last_sunday(dt.year, 10).replace(hour=3)
-                    tz = timezone(timedelta(hours=2 if dst_start <= dt < dst_end else 1))
-            return dt.replace(tzinfo=tz).astimezone(utc8).strftime("%Y-%m-%d %H:%M")
-        except Exception:
-            return raw
+        return to_utc8(raw, source_tz, fmt)
 
     @filter.command("数据查询")
     async def on_query(self, event: AstrMessageEvent, username: str = None, platform_arg: str = None):
@@ -967,19 +920,10 @@ class TheDivision2Plugin(Star):
             return
         
         # 平台映射
-        platform_map = {
-            'uplay': 'uplay',
-            'ubi': 'uplay',
-            'xbl': 'xbl',
-            'xbox': 'xbl',
-            'psn': 'psn',
-            'ps': 'psn'
-        }
-
         platform = None
         if platform_arg:
             p = str(platform_arg).lower().strip()
-            platform = platform_map.get(p)
+            platform = PLATFORM_ALIASES.get(p)
 
         if not platform:
             platform = self.default_platform
@@ -989,16 +933,11 @@ class TheDivision2Plugin(Star):
 
 
         # 平台配置（只需用于获取 game_id）
-        platforms = {
-            "uplay": "60859c37-949d-49e2-8fc8-6d8dc40f1a9e",
-            "xbl":   "902e9524-f2bb-4039-8dc5-a36f7d261987",
-            "psn":   "8aecdffb-6372-48b6-a684-8085a288069f"
-        }
         # 确保平台合法
-        if platform not in platforms:
+        if platform not in PLATFORM_GAME_IDS:
             platform = "uplay"
 
-        game_id = platforms[platform]
+        game_id = PLATFORM_GAME_IDS[platform]
 
         found = False
         player_name = None
@@ -1010,7 +949,7 @@ class TheDivision2Plugin(Star):
             async with self.session.get(
                 f"{self.api_base_url}/profile",
                 params={"username": username, "platform": platform},
-                timeout=10,
+                timeout=API_TIMEOUT,
             ) as resp:
                     if resp.status == 200:
                         data = (await resp.json()).get("data", {})
@@ -1027,9 +966,9 @@ class TheDivision2Plugin(Star):
         if not found:
             try:
                 async with self.session.get(
-                    f"{self.api_base_url}/profile",
-                    params={"uid": username, "platform": platform},
-                    timeout=10,
+                f"{self.api_base_url}/profile",
+                params={"uid": username, "platform": platform},
+                timeout=API_TIMEOUT,
                 ) as resp:
                         if resp.status == 200:
                             data = (await resp.json()).get("data", {})
@@ -1051,7 +990,7 @@ class TheDivision2Plugin(Star):
             async with self.session.get(
                 f"{self.api_base_url}/stats",
                 params={"gameId": game_id, "platform": platform, "uids": uid},
-                timeout=10,
+                timeout=API_TIMEOUT,
             ) as resp:
                     if resp.status != 200:
                         yield event.plain_result(f"获取统计数据失败，状态码：{resp.status}")
@@ -1076,247 +1015,24 @@ class TheDivision2Plugin(Star):
             return
 
         # ========== 数据解析 ==========
-        #时间格式化函数
-        def format_duration(seconds):
-            try:
-                seconds = int(seconds)
-            except (ValueError, TypeError):
-                return "0秒"
-            if seconds <= 0:
-                return "0秒"
-            h = seconds // 3600
-            m = (seconds % 3600) // 60
-            s = seconds % 60
-            parts = []
-            if h:
-                parts.append(f"{h}小时")
-            if m:
-                parts.append(f"{m}分钟")
-            if s:
-                parts.append(f"{s}秒")
-            return "".join(parts) if parts else "0秒"
+        player_info_data = build_player_info_data(
+            player_data,
+            player_name=player_name,
+            uid=uid,
+            platform=platform,
+            user_id_for_avatar=user_id_for_avatar,
+            parse_number=self.parse_number,
+            logger=logger,
+            api_base_url=self.api_base_url,
+        )
 
-        #=================== 提取各项数据 ===================
-        #头像
-        avatar_url = f"https://ubisoft-avatars.akamaized.net/{user_id_for_avatar}/default_146_146.png"
-        logger.info(f"avatar_url type: {type(avatar_url)}, value: {avatar_url}")
-        #游戏时长
-        playtime_seconds = int(self.parse_number(player_data.get("Playtime", {}).get("value")))
-        gametime = round(playtime_seconds / 3600, 1) if playtime_seconds else 0
-        #功勋
-        CurrComm = player_data.get("LatestCommendationScore", {}).get("value", "0")
-        #物品拾取数量
-        ItemsLooted = player_data.get("SumItemsLooted", {}).get("value", "0")
-        #玩家击杀
-        PvpKills = int(self.parse_number(player_data.get("SumPvpKills", {}).get("value")) + self.parse_number(player_data.get("numberOfRoguePlayerKills", {}).get("value")))
-        #NPC击杀
-        NpcKills = int(self.parse_number(player_data.get("SumNpcKills", {}).get("value")))
-        #技能击杀
-        SkillKills = player_data.get("SumSkillKills", {}).get("value", "0")
-        #爆头数量
-        Headshots = int(self.parse_number(player_data.get("SumHeadShots", {}).get("value")))
-        #E点数
-        ECreditBalance = int(self.parse_number(player_data.get("LatestWalletBalanceSplit.currencyName.E-Credits", {}).get("value")))
-        #PVE经验
-        PveXP = player_data.get("TotalXpOw", {}).get("value", "0")
-        #具名击杀
-        NamedKills = player_data.get("specialRoleKills.npcSpecialRole.named", {}).get("value", "0")
-        #鬣狗击杀
-        HyenaKills = int(self.parse_number(player_data.get("factionDarkZoneKills.npcFaction.Blackbloc", {}).get("value")) + self.parse_number(player_data.get("factionKills.npcFaction.Blackbloc", {}).get("value")))
-        #流亡者击杀
-        OutCastsKills = int(self.parse_number(player_data.get("factionDarkZoneKills.npcFaction.Cultists", {}).get("value")) + self.parse_number(player_data.get("factionKills.npcFaction.Cultists", {}).get("value")))
-        #真实之子击杀
-        TrueSonsKills = int(self.parse_number(player_data.get("factionDarkZoneKills.npcFaction.Militia", {}).get("value")) + self.parse_number(player_data.get("factionKills.npcFaction.Militia", {}).get("value")))
-        #黯牙击杀
-        BlackTuskKills = int(self.parse_number(player_data.get("factionKills.npcFaction.Endgame", {}).get("value")))
-        #暗区时长
-        dzplaytime_seconds = int(self.parse_number(player_data.get("TotalPlaytimeDarkzone", {}).get("value")))
-        dzPlaytime = round(dzplaytime_seconds / 3600, 1) if dzplaytime_seconds else 0
-        #暗区经验
-        DzXp = player_data.get("TotalXpDz", {}).get("value", "0")
-        #冲突战等级
-        conflict_span = player_data.get("LatestLevel.rankType.OrganizedPvpXP", {}).get("value", "0")
-        #叛变击杀
-        RoguesKilled = player_data.get("numberOfRoguePlayerKills", {}).get("value", "0")
-        #叛变时长
-        RogueTimePlayed_seconds = player_data.get("TotalPlaytimeRogue", {}).get("value", 0)
-        RogueTimePlayed = format_duration(RogueTimePlayed_seconds)
-        #最长叛变时间
-        RogueLongestTimePlayed_seconds = player_data.get("MaxRogueTime", {}).get("value", 0)
-        RogueLongestTimePlayed = format_duration(RogueLongestTimePlayed_seconds)
-        #流血击杀
-        BleedingKills = player_data.get("bleedingKills", {}).get("value", "0")
-        #燃烧击杀
-        BurningKills = player_data.get("burningKills", {}).get("value", "0")
-        #爆头击杀
-        HeadshotKills = player_data.get("headshotKills", {}).get("value", "0")
-        #冲锋枪击杀
-        SMGKills = self._get_weapon_family_kills(player_data, "SubMachinegun")
-        #霰弹枪击杀
-        ShotgunKills = self._get_weapon_family_kills(player_data, "Shotgun")
-        #架设武器击杀（ubi-go 当前无 Rifle 家族字段，使用 MountedWeapon）
-        RifleKills = self._get_weapon_family_kills(player_data, "MountedWeapon")
-        #手枪击杀
-        PistolKills = self._get_weapon_family_kills(player_data, "Pistol")
-        #总命中数
-        hit = int(self.parse_number(player_data.get("SumHits", {}).get("value")))
-        #身体命中数
-        bodyHit = hit - Headshots
-        #头部命中率（防除零）
-        HeadHitRate = f"{Headshots/hit*100:.1f}%" if hit > 0 else "0.0%"
-        #爆头和身体命中比（防除零）
-        if Headshots > 0:
-            ratio = bodyHit / Headshots
-            ratio_str = f"{int(ratio)}" if ratio.is_integer() else f"{ratio:.1f}"
-            HeadshotToBodyshotRatio = f"{ratio_str}次身体:1次头部"
-        else:
-            HeadshotToBodyshotRatio = "0次身体:1次头部"
-        #每小时击杀数（防除零）
-        KillRatePerHour = int(NpcKills / gametime) if gametime > 0 else 0
-        #每小时爆头命中数（防除零）
-        HourlyHeadcountHits = int(Headshots / gametime) if gametime > 0 else 0
-        #每小时身体命中数（防除零）
-        HourlyBodyHits = int(bodyHit / gametime) if gametime > 0 else 0
-        #当日击杀数
-        DailyKills = player_data.get("npckillsperiodic", {}).get("value", "0")
-        #当日爆头数
-        DailyHeadcount = player_data.get("DailySumHeadShots", {}).get("value", "0")
-        #华盛顿大酒店
-        mm01_grandhyatt = player_data.get("MissionCompleted.missionName.mm01_grandhyatt.missionState.Completed", {}).get("value", 0)
-        #林肯纪念堂
-        mm02_lincolnmemorial = player_data.get("MissionCompleted.missionName.mm02_lincolnmemorial.missionState.Completed", {}).get("value", 0)
-        #杰斐逊贸易中心
-        mm03_ronaldreagan = player_data.get("MissionCompleted.missionName.mm03_ronaldreagan.missionState.Completed", {}).get("value", 0)
-        #银行总部
-        mm04_worldbank = player_data.get("MissionCompleted.missionName.mm04_worldbank.missionState.Completed", {}).get("value", 0)
-        #联邦急难地下碉堡
-        mm05_coldwarbunker = player_data.get("MissionCompleted.missionName.mm05_coldwarbunker.missionState.Completed", {}).get("value", 0)
-        #疾管局总部
-        mm06_redcross = player_data.get("MissionCompleted.missionName.mm06_redcross.missionState.Completed", {}).get("value", 0)
-        #美国历史博物馆
-        mm07_americanhistory = player_data.get("MissionCompleted.missionName.mm07_americanhistory.missionState.Completed", {}).get("value", 0)
-        #杰斐逊广场
-        mm08_lenfantplaza = player_data.get("MissionCompleted.missionName.mm08_lenfantplaza.missionState.Completed", {}).get("value", 0)
-        #航空航天博物馆
-        mm09_airspace = player_data.get("MissionCompleted.missionName.mm09_airspace.missionState.Completed", {}).get("value", 0)
-        #航天局总部
-        mm10_nasahq = player_data.get("MissionCompleted.missionName.mm10_nasahq.missionState.Completed", {}).get("value", 0)
-        #观点博物馆
-        mm11_newseum = player_data.get("MissionCompleted.missionName.mm11_newseum.missionState.Completed", {}).get("value", 0)
-        #区域联盟体育馆
-        mm12_verizoncenter = player_data.get("MissionCompleted.missionName.mm12_verizoncenter.missionState.Completed", {}).get("value", 0)
-        #波托马克活动中心
-        mm13_jfkcenter = player_data.get("MissionCompleted.missionName.mm13_jfkcenter.missionState.Completed", {}).get("value", 0)
-        #罗斯福岛
-        mm14_roosevelt = player_data.get("MissionCompleted.missionName.mm14_roosevelt.missionState.Completed", {}).get("value", 0)
-        #国会大厦
-        mm15_capitol = player_data.get("MissionCompleted.missionName.mm15_capitol.missionState.Completed", {}).get("value", 0)
-        #潮汐之潭
-        mm16_tidalbasin = player_data.get("MissionCompleted.missionName.mm16_tidalbasin.missionState.Completed", {}).get("value", 0)
-        #H5炼油厂
-        mm40_unitedmetroenergy = player_data.get("MissionCompleted.missionName.mm40_unitedmetroenergy.missionState.Completed", {}).get("value", 0)
-        #艺术博物馆
-        mm41_brooklynmuseum = player_data.get("MissionCompleted.missionName.mm41_brooklynmuseum.missionState.Completed", {}).get("value", 0)
-        #陆军码头
-        mm42_armyterminal = player_data.get("MissionCompleted.missionName.mm42_armyterminal.missionState.Completed", {}).get("value", 0)
-        #悬赏
-        SumBountyMissionsCompleted = player_data.get("SumBountyMissionsCompleted.missionState.Completed", {}).get("value", 0)
-        #呼叫支援
-        MatchmakeCallForBackup = player_data.get("MatchmakeCallForBackup.matchmakingActivity.call for backup", {}).get("value", 0)
-        #计划
-        CountProjectsCompleted = player_data.get("CountProjectsCompleted.projectStatus.Completed", {}).get("value", 0)
-
-        logger.info(f"数据字典已生成，数据来源：UBI-GO URL:{self.api_base_url}")
-
-        #整理字典
-        player_info_data = {
-            "playername": player_name,
-            "avatarimg": avatar_url,
-            "gametime": gametime,
-            "CurrComm":CurrComm,
-            "ItemsLooted":ItemsLooted,
-            "PvpKills":PvpKills,
-            "NpcKills":NpcKills,
-            "SkillKills":SkillKills,
-            "Headshots":Headshots,
-            "ECreditBalance":ECreditBalance,
-            "PveXP":PveXP,
-            "NamedKills":NamedKills,
-            "HyenaKills":HyenaKills,
-            "OutCastsKills":OutCastsKills,
-            "TrueSonsKills":TrueSonsKills,
-            "BlackTuskKills":BlackTuskKills,
-            "dzPlaytime":dzPlaytime,
-            "DzXp":DzXp,
-            "conflict_span":conflict_span,
-            "RoguesKilled":RoguesKilled,
-            "RogueTimePlayed":RogueTimePlayed,
-            "RogueLongestTimePlayed":RogueLongestTimePlayed,
-            "BleedingKills":BleedingKills,
-            "BurningKills":BurningKills,
-            "HeadshotKills":HeadshotKills,
-            "SMGKills":SMGKills,
-            "ShotgunKills":ShotgunKills,
-            "RifleKills":RifleKills,
-            "PistolKills":PistolKills,
-            "hit":hit,
-            "bodyHit":bodyHit,
-            "HeadHitRate":HeadHitRate,
-            "HeadshotToBodyshotRatio":HeadshotToBodyshotRatio,
-            "KillRatePerHour":KillRatePerHour,
-            "HourlyHeadcountHits":HourlyHeadcountHits,
-            "HourlyBodyHits":HourlyBodyHits,
-            "DailyKills":DailyKills,
-            "DailyHeadcount":DailyHeadcount,
-            "uid":uid,
-            "platform":platform,
-            "mm01_grandhyatt":mm01_grandhyatt,
-            "mm02_lincolnmemorial":mm02_lincolnmemorial,
-            "mm03_ronaldreagan":mm03_ronaldreagan,
-            "mm04_worldbank":mm04_worldbank,
-            "mm05_coldwarbunker":mm05_coldwarbunker,
-            "mm06_redcross":mm06_redcross,
-            "mm07_americanhistory":mm07_americanhistory,
-            "mm08_lenfantplaza":mm08_lenfantplaza,
-            "mm09_airspace":mm09_airspace,
-            "mm10_nasahq":mm10_nasahq,
-            "mm11_newseum":mm11_newseum,
-            "mm12_verizoncenter":mm12_verizoncenter,
-            "mm13_jfkcenter":mm13_jfkcenter,
-            "mm14_roosevelt":mm14_roosevelt,
-            "mm15_capitol":mm15_capitol,
-            "mm16_tidalbasin":mm16_tidalbasin,
-            "mm40_unitedmetroenergy":mm40_unitedmetroenergy,
-            "mm41_brooklynmuseum":mm41_brooklynmuseum,
-            "mm42_armyterminal":mm42_armyterminal,
-            "SumBountyMissionsCompleted":SumBountyMissionsCompleted,
-            "MatchmakeCallForBackup":MatchmakeCallForBackup,
-            "CountProjectsCompleted":CountProjectsCompleted
-        }
-
-        #导入渲染模板
-        template = self.templates.get("player_info")
-        if not template:
-            yield event.plain_result("玩家信息模板未加载")
-            return
-        try:
-            html = template.render(player_info_data)
-        except Exception as e:
-            logger.error(f"玩家信息模板渲染失败: {e}")
-            yield event.plain_result("生成图片失败，请稍后重试")
-            return
-        
-        options = {
-            "type": "png", 
-            "full_page":True,
-            "scale":"css",
-            "omit_background": True
-        }
-        try:
-            imgurl = await self.html_render(html, {}, options=options)
-        except Exception as e:
-            logger.error(f"玩家信息图片渲染失败: {e}")
-            yield event.plain_result("生成图片失败，请稍后重试")
+        # 导入渲染模板
+        imgurl, err = await self.render_service.render(
+            "player_info", player_info_data, PNG_RENDER_OPTIONS,
+            missing_message="玩家信息模板未加载", log_label="玩家信息",
+        )
+        if err:
+            yield event.plain_result(err)
             return
         yield event.plain_result("UID:\n" + uid)
         yield event.image_result(imgurl)  
@@ -1372,7 +1088,7 @@ class TheDivision2Plugin(Star):
 
         # 拉取 DataAPI 的周商 JSON
         try:
-            async with self.session.get(WEEKLY_VENDORS_URL, timeout=10) as resp:
+            async with self.session.get(WEEKLY_VENDORS_URL, timeout=WEEKLY_JSON_TIMEOUT) as resp:
                 if resp.status != 200:
                     logger.error(f"获取周商数据失败，状态码：{resp.status}")
                     if cache_file.exists():
@@ -1401,42 +1117,19 @@ class TheDivision2Plugin(Star):
             yield event.image_result(str(cache_file))
             return
 
-        template = self.templates.get("weekly_report")
-        if not template:
-            logger.error("周商模板未加载")
+        img_url, err = await self.render_service.render(
+            "weekly_report", {"data": data}, WEEKLY_RENDER_OPTIONS,
+            missing_message="周商模板未加载", log_label="周商",
+        )
+        if err:
             if cache_file.exists():
                 yield event.image_result(str(cache_file))
             else:
-                yield event.plain_result("周商模板未加载")
+                yield event.plain_result(err)
             return
 
         try:
-            html = template.render(data=data)
-        except Exception as e:
-            logger.error(f"周商模板渲染失败: {e}")
-            if cache_file.exists():
-                yield event.image_result(str(cache_file))
-            else:
-                yield event.plain_result("生成图片失败，请稍后重试")
-            return
-
-        options = {
-            "type": "jpeg",
-            "quality": 75,
-            "device_scale_factor": 1,
-        }
-        try:
-            img_url = await self.html_render(html, {}, options=options)
-        except Exception as e:
-            logger.error(f"图片渲染失败: {e}")
-            if cache_file.exists():
-                yield event.image_result(str(cache_file))
-            else:
-                yield event.plain_result("生成图片失败，请稍后重试")
-            return
-
-        try:
-            async with self.session.get(img_url, timeout=15) as resp:
+            async with self.session.get(img_url, timeout=IMAGE_DOWNLOAD_TIMEOUT) as resp:
                 if resp.status != 200:
                     logger.error(f"下载图片失败，状态码：{resp.status}")
                     if cache_file.exists():
@@ -1479,30 +1172,14 @@ class TheDivision2Plugin(Star):
             yield event.plain_result(f"🤔未找到名为「{talent_name}」的天赋")
             return
 
-        template = self.templates.get("talent_card")
-        if not template:
-            yield event.plain_result("天赋卡片模板未加载")
+        img_url, err = await self.render_service.render(
+            "talent_card", {"talent": talent}, PNG_RENDER_OPTIONS,
+            missing_message="天赋卡片模板未加载", log_label="天赋卡片",
+        )
+        if err:
+            yield event.plain_result(err)
             return
-        try:
-            html = template.render(talent=talent)
-        except Exception as e:
-            logger.error(f"天赋卡片模板渲染失败: {e}")
-            yield event.plain_result("生成图片失败，请稍后重试")
-            return
-
-        # 生成图片
-        options = {
-            "type": "png", 
-            "full_page":True,
-            "scale":"css",
-            "omit_background": True
-        }
-        try:
-            img_url = await self.html_render(html, {}, options=options)
-            yield event.image_result(img_url)
-        except Exception as e:
-            logger.error(f"天赋卡片渲染失败: {e}")
-            yield event.plain_result("生成图片失败，请稍后重试")
+        yield event.image_result(img_url)
 
     @filter.command("武器")
     async def weapon_query(self, event: AstrMessageEvent):
@@ -1616,25 +1293,15 @@ class TheDivision2Plugin(Star):
             'attr_map': attr_map
         }
 
-        # 渲染模板
-        template = self.templates.get("weapon_card")
-        if not template:
-            yield event.plain_result("武器卡片模板未加载")
+        img_url, err = await self.render_service.render(
+            "weapon_card", template_data, PNG_RENDER_OPTIONS,
+            missing_message="武器卡片模板未加载", log_label="武器卡片",
+            catch_template_errors=False,
+        )
+        if err:
+            yield event.plain_result(err)
             return
-        html = template.render(**template_data)
-
-        options = {
-            "type": "png",
-            "full_page": True,
-            "scale": "css",
-            "omit_background": True
-        }
-        try:
-            img_url = await self.html_render(html, {}, options=options)
-            yield event.image_result(img_url)
-        except Exception as e:
-            logger.error(f"武器卡片渲染失败: {e}")
-            yield event.plain_result("生成图片失败，请稍后重试")
+        yield event.image_result(img_url)
 
     @filter.command("套装")
     async def equipment_query(self, event: AstrMessageEvent, name: str = None):
@@ -1653,26 +1320,15 @@ class TheDivision2Plugin(Star):
             yield event.plain_result(f"🤔未找到名为「{name}」的装备组/品牌")
             return
 
-        # 渲染模板
-        template = self.templates.get("equipment_card")
-        if not template:
-            yield event.plain_result("装备卡片模板未加载")
+        img_url, err = await self.render_service.render(
+            "equipment_card", {"group": equipment}, PNG_RENDER_OPTIONS,
+            missing_message="装备卡片模板未加载", log_label="装备卡片",
+            catch_template_errors=False,
+        )
+        if err:
+            yield event.plain_result(err)
             return
-        html = template.render(group=equipment)
-
-        # 生成图片
-        options = {
-            "type": "png",
-            "full_page": True,
-            "scale": "css",
-            "omit_background": True
-        }
-        try:
-            img_url = await self.html_render(html, {}, options=options)
-            yield event.image_result(img_url)
-        except Exception as e:
-            logger.error(f"装备卡片渲染失败: {e}")
-            yield event.plain_result("生成图片失败，请稍后重试")
+        yield event.image_result(img_url)
 
     @filter.command("筛选", alias={"筛选套装"})
     async def equipment_filter(self, event: AstrMessageEvent):
@@ -1716,30 +1372,21 @@ class TheDivision2Plugin(Star):
         if truncated:
             items = items[:max_rows]
 
-        template = self.templates.get("equipment_filter_card")
-        if not template:
-            yield event.plain_result("属性反查卡片模板未加载")
-            return
-        html = template.render(
-            keyword=keyword,
-            matched=attr_names,
-            items=items,
-            total=total,
-            truncated=truncated,
+        img_url, err = await self.render_service.render(
+            "equipment_filter_card", {
+                "keyword": keyword,
+                "matched": attr_names,
+                "items": items,
+                "total": total,
+                "truncated": truncated,
+            }, PNG_RENDER_OPTIONS,
+            missing_message="属性反查卡片模板未加载", log_label="属性反查卡片",
+            catch_template_errors=False,
         )
-
-        options = {
-            "type": "png",
-            "full_page": True,
-            "scale": "css",
-            "omit_background": True
-        }
-        try:
-            img_url = await self.html_render(html, {}, options=options)
-            yield event.image_result(img_url)
-        except Exception as e:
-            logger.error(f"属性反查卡片渲染失败: {e}")
-            yield event.plain_result("生成图片失败，请稍后重试")
+        if err:
+            yield event.plain_result(err)
+            return
+        yield event.image_result(img_url)
 
     @filter.command("装备")
     async def gear_query(self, event: AstrMessageEvent, name: str = None):
@@ -1748,7 +1395,7 @@ class TheDivision2Plugin(Star):
             return
         gear_name = str(name).strip()
 
-        db_path = os.path.join(os.path.dirname(__file__), "data", "data.db")
+        db_path = str(DB_PATH)
         found = False
         gear = None
         attr_map = {}
@@ -1890,19 +1537,15 @@ class TheDivision2Plugin(Star):
             'set_bonus': set_bonus
         }
 
-        template = self.templates.get("gear_card")
-        if not template:
-            yield event.plain_result("装备卡片模板未加载")
+        img_url, err = await self.render_service.render(
+            "gear_card", template_data, PNG_RENDER_OPTIONS,
+            missing_message="装备卡片模板未加载", log_label="装备卡片",
+            catch_template_errors=False,
+        )
+        if err:
+            yield event.plain_result(err)
             return
-        html = template.render(**template_data)
-
-        options = {"type": "png", "full_page": True, "scale": "css", "omit_background": True}
-        try:
-            img_url = await self.html_render(html, {}, options=options)
-            yield event.image_result(img_url)
-        except Exception as e:
-            logger.error(f"装备卡片渲染失败: {e}")
-            yield event.plain_result("生成图片失败，请稍后重试")
+        yield event.image_result(img_url)
 
     @filter.command("恶化")
     async def daily_rotation(self, event: AstrMessageEvent):
@@ -1919,9 +1562,9 @@ class TheDivision2Plugin(Star):
         logger.info("缓存未命中，重新获取数据")
 
         # ---------- 2. 获取远程数据 ----------
-        url = "https://prototrack.gg/target-loot/target-loot-current.txt"
+        url = PROTOTRACK_ROTATION_URL
         try:
-            async with self.session.get(url, timeout=15) as resp:
+            async with self.session.get(url, timeout=FEED_TIMEOUT) as resp:
                 if resp.status != 200:
                     yield event.plain_result(f"获取数据失败，状态码：{resp.status}")
                     return
@@ -1932,91 +1575,17 @@ class TheDivision2Plugin(Star):
             return
 
         # ---------- 3. 解析文本 ----------
-        lines = text.splitlines()
-        missions = []
-        lootboxes = []
-        current_section = None
-        last_updated = None
-        source = None
-        date_from_data = None
-        schematic_icon_urls = {
-            "talent_schematics": "https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/other/" + quote("天赋示意图") + ".png",
-            "attribute_schematics": "https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/other/" + quote("词条示意图") + ".png",
-        }
-
-        for line in lines:
-            line = line.strip()
-            if not line:
-                continue
-            if line.startswith("Missions:"):
-                current_section = "missions"
-                continue
-            elif line.startswith("Vendor Caches:"):
-                current_section = "vendor"
-                continue
-            elif line.startswith("Talent Schematics:"):
-                current_section = "talent_schematics"
-                continue
-            elif line.startswith("Attribute Schematics:"):
-                current_section = "attribute_schematics"
-                continue
-            elif line.startswith("Date:"):
-                date_from_data = line.replace("Date:", "").strip()
-                continue
-            elif line.startswith("Rotation:"):
-                continue
-            elif line.startswith("Last updated:"):
-                raw = line.replace("Last updated:", "").strip()
-                # 数据源为欧洲中部时间（自动处理夏令时/冬令时），转换为东八区
-                last_updated = self._to_utc8(raw, "Europe/Paris", "%Y-%m-%d %H:%M")
-                continue
-            elif line.startswith("Source:"):
-                source = line.replace("Source:", "").strip()
-                continue
-
-            if current_section == "missions" and line.startswith("- "):
-                parts = line[2:].split(": ", 1)
-                if len(parts) == 2:
-                    mission_en, loot_en = parts
-                    missions.append({
-                        "name": self._translate_mission(mission_en.strip()),
-                        "loot": self._translate_loot(loot_en.strip()),
-                        "icon": self._translate_loot(loot_en.strip()),
-                    })
-            elif current_section == "vendor" and line.startswith("- "):
-                key, val = self._parse_vendor_cache(line)
-                if key and val:
-                    # 数据源用复数（MMRs / Rifles / Gloves），逐个候选尝试翻译，命中即用
-                    if key == "Weapons":
-                        candidates = [val, val.rstrip('s')]
-                    elif key == "Gear":
-                        base = val.replace(" Pieces", "").strip()
-                        candidates = [base, base.rstrip('s')]
-                    else:
-                        candidates = [val]
-
-                    translated = candidates[0]
-                    for cand in candidates:
-                        if not cand:
-                            continue
-                        hit = self._translate_loot(cand)
-                        if hit != cand:        # 命中翻译表
-                            translated = hit
-                            break
-                    lootboxes.append({
-                        "type": translated,
-                        "icon": translated,
-                        "icon_url": "",
-                    })
-            elif current_section in ("talent_schematics", "attribute_schematics") and line.startswith("- "):
-                schematic_en = line[2:].strip()
-                if schematic_en:
-                    schematic_zh = self._translate_loot(schematic_en)
-                    lootboxes.append({
-                        "type": schematic_zh,
-                        "icon": schematic_zh,
-                        "icon_url": schematic_icon_urls[current_section],
-                    })
+        parsed = parse_daily_rotation(
+            text,
+            translate_mission=self._translate_mission,
+            translate_loot=self._translate_loot,
+            parse_vendor_cache=self._parse_vendor_cache,
+        )
+        missions = parsed["missions"]
+        lootboxes = parsed["lootboxes"]
+        last_updated = parsed["last_updated"]
+        source = parsed["source"]
+        date_from_data = parsed["date"]
 
         if not missions and not lootboxes:
             yield event.plain_result("未能解析到有效数据，请检查数据源")
@@ -2030,18 +1599,13 @@ class TheDivision2Plugin(Star):
             "missions": missions,
             "lootboxes": lootboxes
         }
-        template = self.templates.get("daily_rotation")
-        if not template:
-            yield event.plain_result("轮换模板未加载")
-            return
-        html = template.render(**data)
-
-        options = {"type": "png", "full_page": True, "scale": "css", "omit_background": True}
-        try:
-            img_url = await self.html_render(html, {}, options=options)
-        except Exception as e:
-            logger.error(f"图片渲染失败: {e}")
-            yield event.plain_result("生成图片失败，请稍后重试")
+        img_url, err = await self.render_service.render(
+            "daily_rotation", data, PNG_RENDER_OPTIONS,
+            missing_message="轮换模板未加载", log_label="轮换",
+            catch_template_errors=False,
+        )
+        if err:
+            yield event.plain_result(err)
             return
 
         # ---------- 5. 决定是否缓存 ----------
@@ -2092,9 +1656,9 @@ class TheDivision2Plugin(Star):
         logger.info(f"每日掉落缓存未命中，重新获取数据（区域：{filter_region_zh or '全部'}）")
 
         # ---------- 2. 获取远程数据 ----------
-        url = "https://prototrack.gg/target-loot/global-target-loot-current.txt"
+        url = PROTOTRACK_GLOBAL_LOOT_URL
         try:
-            async with self.session.get(url, timeout=15) as resp:
+            async with self.session.get(url, timeout=FEED_TIMEOUT) as resp:
                 if resp.status != 200:
                     yield event.plain_result(f"获取数据失败，状态码：{resp.status}")
                     return
@@ -2123,18 +1687,13 @@ class TheDivision2Plugin(Star):
                 return
             ctx["regions"] = [matched_region]
 
-        template = self.templates.get("global_target_loot")
-        if not template:
-            yield event.plain_result("每日掉落模板未加载")
-            return
-        html = template.render(**ctx)
-
-        options = {"type": "png", "full_page": True, "scale": "css", "omit_background": True}
-        try:
-            img_url = await self.html_render(html, {}, options=options)
-        except Exception as e:
-            logger.error(f"图片渲染失败: {e}")
-            yield event.plain_result("生成图片失败，请稍后重试")
+        img_url, err = await self.render_service.render(
+            "global_target_loot", ctx, PNG_RENDER_OPTIONS,
+            missing_message="每日掉落模板未加载", log_label="每日掉落",
+            catch_template_errors=False,
+        )
+        if err:
+            yield event.plain_result(err)
             return
 
         # ---------- 4. 决定是否缓存 ----------
@@ -2153,179 +1712,68 @@ class TheDivision2Plugin(Star):
             yield event.image_result(img_url)
 
     # ==================== 全局目标掉落解析 ====================
-    _GLOBAL_LOOT_REGION_ZH = {
-        "Washington, D.C.": "华盛顿特区",
-        "New York": "纽约",
-        "Brooklyn": "布鲁克林",
-        "Central Park": "中央公园",
-    }
-    _GLOBAL_LOOT_REGION_SLUGS = {
-        "Washington, D.C.": "washington_dc",
-        "New York": "new_york",
-        "Brooklyn": "brooklyn",
-        "Central Park": "central_park",
-    }
-    _GLOBAL_LOOT_REGION_FILTER_ALIASES = {
-        "华盛顿": "Washington, D.C.",
-        "华盛顿特区": "Washington, D.C.",
-        "华盛顿dc": "Washington, D.C.",
-        "washington": "Washington, D.C.",
-        "washington dc": "Washington, D.C.",
-        "washington, d.c.": "Washington, D.C.",
-        "washingtondc": "Washington, D.C.",
-        "纽约": "New York",
-        "new york": "New York",
-        "newyork": "New York",
-        "布鲁克林": "Brooklyn",
-        "brooklyn": "Brooklyn",
-        "中央公园": "Central Park",
-        "central park": "Central Park",
-        "centralpark": "Central Park",
-    }
-    _GLOBAL_LOOT_SECTION_GROUP = {
-        "Strongholds": "Missions",
-        "Missions": "Missions",
-        "Main Missions": "Missions",
-        "Off-site Main Missions": "Missions",
-        "Replayable World Missions": "Missions",
-    }
-    _GLOBAL_LOOT_SECTION_ZH = {
-        "Missions": "任务",
-        "Districts": "区域",
-        "Dark Zones": "暗区",
-    }
-    _GLOBAL_LOOT_NOTE_ZH = {
-        "Central Park area: player-selected loot. The main mission rotates daily.":
-            "中央公园区域：玩家自选掉落，主线任务每日轮换。",
-    }
+    _GLOBAL_LOOT_REGION_ZH = GLOBAL_LOOT_REGION_ZH
+    _GLOBAL_LOOT_REGION_SLUGS = GLOBAL_LOOT_REGION_SLUGS
+    _GLOBAL_LOOT_REGION_FILTER_ALIASES = GLOBAL_LOOT_REGION_FILTER_ALIASES
+    _GLOBAL_LOOT_SECTION_GROUP = GLOBAL_LOOT_SECTION_GROUP
+    _GLOBAL_LOOT_SECTION_ZH = GLOBAL_LOOT_SECTION_ZH
+    _GLOBAL_LOOT_NOTE_ZH = GLOBAL_LOOT_NOTE_ZH
     _ZERO_WIDTH_RE = re.compile(r'[\u200b-\u200d\u2060\ufeff]')
 
     @staticmethod
     def _extract_global_loot_filter_keyword(event):
         """从原始消息中提取 /每日掉落 或 /地皮 后的区域筛选词"""
-        text = str(getattr(event, "message_str", "") or "").strip()
-        match = re.search(r'(?:每日掉落|地皮)(?:\s+(.+))?$', text)
-        if not match:
-            return ""
-        return (match.group(1) or "").strip()
+        return extract_global_loot_filter_keyword(event)
 
     @staticmethod
     def _normalize_global_loot_region_keyword(keyword):
         """区域筛选词归一化：忽略大小写、空白和常见中英文标点"""
-        return re.sub(r'[\s,，.。:：]+', '', str(keyword or '').strip().lower())
+        return normalize_region_keyword(keyword)
 
     @classmethod
     def _resolve_global_loot_region(cls, keyword):
         """把筛选词解析为 (规范英文区域键, 中文区域名)；未匹配返回 (None, None)"""
-        normalized = cls._normalize_global_loot_region_keyword(keyword)
-        if not normalized:
-            return None, None
-        for alias, region_en in cls._GLOBAL_LOOT_REGION_FILTER_ALIASES.items():
-            if cls._normalize_global_loot_region_keyword(alias) == normalized:
-                return region_en, cls._GLOBAL_LOOT_REGION_ZH.get(region_en, region_en)
-        for region_en, region_zh in cls._GLOBAL_LOOT_REGION_ZH.items():
-            if normalized in (
-                cls._normalize_global_loot_region_keyword(region_en),
-                cls._normalize_global_loot_region_keyword(region_zh),
-            ):
-                return region_en, region_zh
-        return None, None
+        return resolve_global_loot_region(keyword)
 
     @classmethod
     def _global_loot_region_slug(cls, region_en):
-        slug = cls._GLOBAL_LOOT_REGION_SLUGS.get(region_en)
-        if slug:
-            return slug
-        return re.sub(r'[^a-z0-9]+', '_', str(region_en or '').lower()).strip('_') or 'region'
+        return region_slug(region_en)
 
     @classmethod
     def _global_loot_available_regions_text(cls, regions=None):
-        if regions:
-            names = [
-                str(region.get("name_zh") or region.get("name_en") or "").strip()
-                for region in regions
-                if isinstance(region, dict)
-            ]
-            names = [name for name in names if name]
-            if names:
-                return "、".join(names)
-        return "、".join(cls._GLOBAL_LOOT_REGION_ZH.values())
+        return available_regions_text(regions)
 
     @classmethod
     def _normalize_target_name(cls, name):
         """目标掉落/任务名称归一化：去零宽字符、弯引号转 ASCII、压缩空白、小写、去末尾句点"""
-        s = cls._ZERO_WIDTH_RE.sub('', str(name or ''))
-        s = s.replace('’', "'").replace('‘', "'").replace('“', '"').replace('”', '"')
-        s = re.sub(r'\s+', ' ', s).strip().lower()
-        return s.rstrip('. ').strip()
+        return normalize_target_name(name)
 
     @classmethod
     def _target_name_candidates(cls, name):
         """生成用于匹配的候选规范化名称（原形 → 去 pieces → 单数）"""
-        norm = cls._normalize_target_name(name)
-        candidates = []
-        for cand in (
-            norm,
-            norm[:-len(' pieces')].strip() if norm.endswith(' pieces') else '',
-            norm[:-1].strip() if norm.endswith('s') and not norm.endswith('ss') else '',
-        ):
-            if cand and cand not in candidates:
-                candidates.append(cand)
-        return candidates
+        return target_name_candidates(name)
 
     @classmethod
     def _normalized_name_map(cls, mapping):
         """把 name_en -> name_zh 映射转成 规范化 name_en -> name_zh"""
-        result = {}
-        for key, value in (mapping or {}).items():
-            if not key or not value:
-                continue
-            norm = cls._normalize_target_name(key)
-            if norm and norm not in result:
-                result[norm] = value
-        return result
+        return normalized_name_map(mapping)
 
     def _lookup_name_zh(self, name, *name_maps):
         """在若干规范化映射中查找中文译名；未命中返回 None"""
-        for cand in self._target_name_candidates(name):
-            for name_map in name_maps:
-                value = name_map.get(cand)
-                if value:
-                    return value
-        return None
+        return lookup_name_zh(name, *name_maps)
 
     def _translate_global_loot(self, name, equipment_map, weapon_map, translations_map):
         """掉落翻译：equipment_group / weapon 优先，translations 兜底，最后保留原名"""
-        found = self._lookup_name_zh(name, equipment_map, weapon_map)
-        if found:
-            return found
-        found = self._lookup_name_zh(name, translations_map)
-        return found or name
+        return translate_global_loot(name, equipment_map, weapon_map, translations_map)
 
     def _translate_global_mission(self, name, activity_map, translations_map):
         """地点/任务翻译：activity 优先，translations 兜底，最后保留原名"""
-        found = self._lookup_name_zh(name, activity_map)
-        if found:
-            return found
-        found = self._lookup_name_zh(name, translations_map)
-        return found or name
+        return translate_global_mission(name, activity_map, translations_map)
 
     @classmethod
     def _split_global_loot_item(cls, raw_item, loot_lookup):
         """拆分条目为 (地点英文名, 掉落英文名, 是否推荐)"""
-        recommended = '⭐' in raw_item
-        item = raw_item.replace('⭐', '').strip()
-        match = re.match(r'^(.*)\(([^()]+)\)\s*:\s*(.+)$', item)
-        if match:
-            return match.group(1).strip(), match.group(3).strip(), recommended
-        parts = item.split(': ')
-        if len(parts) > 1:
-            for idx in range(len(parts) - 1, 0, -1):
-                loot_candidate = ': '.join(parts[idx:]).strip()
-                if loot_lookup(loot_candidate) is not None:
-                    return ': '.join(parts[:idx]).strip(), loot_candidate, recommended
-            return parts[0].strip(), ': '.join(parts[1:]).strip(), recommended
-        return item, '', recommended
+        return split_global_loot_item(raw_item, loot_lookup)
 
     def _format_global_last_updated(self, raw):
         """把数据源的 UTC 时间转换为东八区显示，失败时保留原文"""
@@ -2337,98 +1785,13 @@ class TheDivision2Plugin(Star):
         仅保留四个区域（华盛顿特区 / 纽约 / 布鲁克林 / 中央公园），
         开头的 Legendaries & CPs 汇总区跳过；⭐ 行标记 recommended=True。
         """
-        equipment_map = self._normalized_name_map(self.equipment_group_cache)
-        weapon_map = self._normalized_name_map(self.weapon_name_cache)
-        translations_map = self._normalized_name_map(self.translations_cache)
-        activity_map = self._normalized_name_map(self.activity_cache)
-
-        def loot_lookup(name):
-            return (self._lookup_name_zh(name, equipment_map, weapon_map)
-                    or self._lookup_name_zh(name, translations_map))
-
-        context = {
-            "date": "",
-            "revision": "",
-            "maps": "",
-            "last_updated": "",
-            "source": "",
-            "regions": [],
-        }
-        current_region = None
-        current_section = None
-
-        for raw_line in str(raw_text or '').lstrip('\ufeff').splitlines():
-            line = raw_line.strip()
-            if not line:
-                continue
-            if line.startswith('===') and line.endswith('==='):
-                region_key = line.strip('= ').strip()
-                if region_key in self._GLOBAL_LOOT_REGION_ZH:
-                    region_zh = (self._lookup_name_zh(region_key, translations_map)
-                                 or self._GLOBAL_LOOT_REGION_ZH[region_key])
-                    current_region = {
-                        "name_zh": region_zh,
-                        "name_en": region_key,
-                        "note": "",
-                        "sections": [],
-                    }
-                    context["regions"].append(current_region)
-                    current_section = None
-                else:
-                    # Legendaries & CPs 等非区域分区不展示
-                    current_region = None
-                    current_section = None
-                continue
-
-            meta_match = re.match(r'^(Date|Revision|Maps|Last updated|Source):\s*(.+)$', line)
-            if meta_match:
-                key, value = meta_match.group(1), meta_match.group(2).strip()
-                if key == "Date":
-                    context["date"] = value
-                elif key == "Revision":
-                    context["revision"] = value
-                elif key == "Maps":
-                    context["maps"] = value
-                elif key == "Last updated":
-                    context["last_updated"] = self._format_global_last_updated(value)
-                elif key == "Source":
-                    context["source"] = value
-                continue
-            if line.startswith('⭐'):
-                continue
-            if current_region is None:
-                continue
-
-            if line.startswith('- '):
-                if current_section is None:
-                    continue
-                location_en, loot_en, recommended = self._split_global_loot_item(line[2:].strip(), loot_lookup)
-                loot_zh = self._translate_global_loot(loot_en, equipment_map, weapon_map, translations_map)
-                current_section["items"].append({
-                    "location": self._translate_global_mission(location_en, activity_map, translations_map),
-                    "location_en": location_en,
-                    "loot": loot_zh,
-                    "loot_en": loot_en,
-                    "icon": loot_zh,
-                    "recommended": recommended,
-                })
-            elif line.endswith(':'):
-                raw_section_key = line[:-1].strip()
-                section_key = self._GLOBAL_LOOT_SECTION_GROUP.get(raw_section_key, raw_section_key)
-                current_section = next(
-                    (sec for sec in current_region["sections"] if sec["name_en"] == section_key),
-                    None,
-                )
-                if current_section is None:
-                    section_zh = (self._GLOBAL_LOOT_SECTION_ZH.get(section_key)
-                                  or self._lookup_name_zh(section_key, translations_map)
-                                  or section_key)
-                    current_section = {"name_zh": section_zh, "name_en": section_key, "items": []}
-                    current_region["sections"].append(current_section)
-            else:
-                current_region["note"] = self._GLOBAL_LOOT_NOTE_ZH.get(line, line)
-
-        return context
+        return parse_global_target_loot_text(
+            raw_text,
+            equipment_group_cache=self.equipment_group_cache,
+            weapon_name_cache=self.weapon_name_cache,
+            translations_cache=self.translations_cache,
+            activity_cache=self.activity_cache,
+        )
 
     async def terminate(self):
     
