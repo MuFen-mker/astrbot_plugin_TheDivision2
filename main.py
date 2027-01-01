@@ -1767,6 +1767,12 @@ class TheDivision2Plugin(Star):
                     )
                     return
                 ctx["regions"] = [matched_region]
+            else:
+                legendary = ctx.get("legendary")
+                if isinstance(legendary, dict) and any(
+                    sec.get("items") for sec in legendary.get("sections", [])
+                ):
+                    ctx["regions"].append(legendary)
 
         img_url, err = await self.render_service.render(
             "global_target_loot", ctx, PNG_RENDER_OPTIONS,

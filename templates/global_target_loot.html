@@ -104,88 +104,93 @@
             margin-bottom: 0;
         }
         .section-title {
-            font-size: 1.25rem;
-            font-weight: bold;
+            display: flex;
+            align-items: baseline;
+            gap: 10px;
+            font-size: 1.55rem;
+            font-weight: 800;
+            letter-spacing: 1px;
             color: var(--isac-orange);
-            border-left: 3px solid var(--isac-orange);
-            padding-left: 12px;
-            margin-bottom: 1rem;
+            background: linear-gradient(90deg, rgba(255, 133, 0, 0.28) 0%, rgba(255, 133, 0, 0.08) 100%);
+            border: 1px solid rgba(255, 133, 0, 0.32);
+            border-left: 5px solid var(--isac-orange);
+            border-radius: 8px;
+            padding: 10px 14px;
+            margin-bottom: 1.1rem;
+            box-shadow: 0 0 14px rgba(255, 133, 0, 0.12) inset, 0 4px 12px rgba(0, 0, 0, 0.25);
         }
         .section-title span {
             font-weight: 400;
-            font-size: 0.82rem;
+            font-size: 0.85rem;
             color: var(--text-dim);
-            margin-left: 8px;
             font-family: 'Courier New', monospace;
             text-transform: uppercase;
         }
-        .target-table {
-            width: 100%;
-            border-collapse: collapse;
+        .group-block {
+            margin-bottom: 12px;
         }
-        .target-table th {
-            text-align: left;
+        .group-block:last-child {
+            margin-bottom: 0;
+        }
+        .group-row {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
             color: var(--isac-orange);
             font-weight: 600;
-            font-size: 1.1rem;
+            font-size: 1.08rem;
             letter-spacing: 0.5px;
-            padding: 0 8px 8px 8px;
-            border-bottom: 1px solid rgba(255, 133, 0, 0.3);
-        }
-        .target-table th:last-child {
-            text-align: right;
-        }
-        .target-table td {
-            padding: 10px 8px;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-            color: var(--text-primary);
-            font-size: 1.2rem;
-            vertical-align: middle;
-        }
-        .target-table tr:not(.group-row) td:last-child {
-            text-align: right;
-        }
-        .target-table tr:last-child td {
-            border-bottom: none;
-        }
-        .group-row td {
-            color: var(--isac-orange);
-            font-weight: 600;
-            font-size: 1.18rem;
-            letter-spacing: 0.5px;
-            padding: 14px 8px 8px 8px;
-            background: rgba(255, 133, 0, 0.07);
+            padding: 2px 4px 8px 10px;
+            border-left: 3px solid var(--isac-orange);
             border-bottom: 1px solid rgba(255, 133, 0, 0.22);
+            margin-bottom: 10px;
         }
         .group-row .group-en {
             font-weight: 400;
             font-size: 0.8rem;
             color: var(--text-dim);
-            margin-left: 8px;
             font-family: 'Courier New', monospace;
             text-transform: uppercase;
         }
-        .target-table tr.item-row:not(.recommended):nth-child(even) td {
-            background: rgba(255, 255, 255, 0.045);
+        .loot-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
         }
-        .target-table tr.recommended td {
-            background: rgba(255, 133, 0, 0.18);
+        .loot-item {
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+            padding: 10px 12px;
+            background: rgba(255, 255, 255, 0.035);
+            border: 1px solid rgba(255, 133, 0, 0.18);
+            border-radius: 8px;
         }
-        .target-table tr.recommended td:first-child {
+        .loot-item.recommended {
+            background: rgba(255, 133, 0, 0.14);
+            border-color: rgba(255, 133, 0, 0.55);
             box-shadow: inset 3px 0 0 var(--isac-orange);
+        }
+        .location-cell {
+            color: var(--text-primary);
+            font-size: 1.02rem;
+            font-weight: 600;
+            line-height: 1.35;
+            overflow-wrap: anywhere;
         }
         .loot-cell {
             display: flex;
             align-items: center;
-            gap: 12px;
+            gap: 8px;
             flex-wrap: wrap;
-            justify-content: flex-end;
+            justify-content: flex-start;
         }
         .loot-icon {
-            width: 32px;
-            height: 32px;
+            width: 28px;
+            height: 28px;
             background: #11161f;
-            border-radius: 6px;
+            border-radius: 5px;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -203,17 +208,20 @@
         .loot-name {
             color: var(--gold);
             font-weight: 500;
-            font-size: 1.2rem;
+            font-size: 1.05rem;
+            line-height: 1.3;
+            overflow-wrap: anywhere;
         }
         .recommend-badge {
             display: inline-block;
-            padding: 2px 10px;
-            border-radius: 11px;
+            padding: 1px 8px;
+            border-radius: 9px;
             background: var(--isac-orange);
             color: #1a0d00;
-            font-size: 0.85rem;
+            font-size: 0.78rem;
             font-weight: 700;
             letter-spacing: 0.5px;
+            line-height: 1.5;
             white-space: nowrap;
             box-shadow: 0 0 8px rgba(255, 133, 0, 0.45);
         }
@@ -241,6 +249,7 @@
             .card { padding: 20px; }
             .card-title { font-size: 1.4rem; }
             .section { padding: 1rem; }
+            .loot-grid { grid-template-columns: 1fr; }
         }
     </style>
 </head>
@@ -265,37 +274,27 @@
             {{ region.name_zh }}
             <span>{{ region.name_en }}</span>
         </div>
-        <table class="target-table">
-            <thead>
-                <tr>
-                    <th>地点 Location</th>
-                    <th>目标掉落 Target Loot</th>
-                </tr>
-            </thead>
-            {% for sec in region.sections %}
-            <tbody>
-                <tr class="group-row">
-                    <td colspan="2">{{ sec.name_zh }}<span class="group-en">{{ sec.name_en }}</span></td>
-                </tr>
+        {% for sec in region.sections %}
+        <div class="group-block">
+            <div class="group-row">{{ sec.name_zh }}<span class="group-en">{{ sec.name_en }}</span></div>
+            <div class="loot-grid">
                 {% for item in sec['items'] %}
-                <tr class="item-row{% if item.recommended %} recommended{% endif %}">
-                    <td class="location-cell">{{ item.location }}</td>
-                    <td>
-                        <div class="loot-cell">
-                            {% if item.recommended %}<span class="recommend-badge">推荐</span>{% endif %}
-                            <div class="loot-icon">
-                                <img src="https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/Main%20icons/{{ item.icon|urlencode }}.png"
-                                     alt="{{ item.loot }}"
-                                     onerror="this.style.display='none'">
-                            </div>
-                            <span class="loot-name">{{ item.loot }}</span>
+                <div class="loot-item{% if item.recommended %} recommended{% endif %}">
+                    <div class="location-cell">{{ item.location }}</div>
+                    <div class="loot-cell">
+                        <div class="loot-icon">
+                            <img src="https://fastly.jsdelivr.net/gh/MuFen-mker/astrbot_plugin_TheDivision2_DataAPI@main/assets/Main%20icons/{{ item.icon|urlencode }}.png"
+                                 alt="{{ item.loot }}"
+                                 onerror="this.style.display='none'">
                         </div>
-                    </td>
-                </tr>
+                        <span class="loot-name">{{ item.loot }}</span>
+                        {% if item.recommended %}<span class="recommend-badge">推荐</span>{% endif %}
+                    </div>
+                </div>
                 {% endfor %}
-            </tbody>
-            {% endfor %}
-        </table>
+            </div>
+        </div>
+        {% endfor %}
         {% if region.note %}
         <div class="region-note">◈ {{ region.note }}</div>
         {% endif %}

@@ -1,4 +1,5 @@
 import asyncio
+import re
 import unittest
 from datetime import datetime
 
@@ -227,8 +228,22 @@ class DailyLootTests(unittest.TestCase):
         html = plugin.rendered_html[-1]['html']
         self.assertEqual(html.count('class="section-title"'), 1)
         self.assertEqual(html.count('class="group-row"'), 2)
-        self.assertEqual(html.count('class="item-row'), 16)
-        self.assertEqual(html.count('class="item-row recommended"'), 5)
+        self.assertEqual(html.count('class="loot-grid"'), 2)
+        self.assertEqual(html.count('class="loot-item'), 16)
+        self.assertEqual(html.count('class="loot-item recommended"'), 5)
+        recommended_cells = re.findall(
+            r'<div class="loot-item recommended">.*?<div class="loot-cell">(.*?)</div>\s*</div>',
+            html,
+            re.S,
+        )
+        self.assertEqual(len(recommended_cells), 5)
+        for cell in recommended_cells:
+            self.assertLess(cell.index('class="loot-icon"'), cell.index('class="loot-name"'))
+            self.assertLess(cell.index('class="loot-name"'), cell.index('class="recommend-badge"'))
+        self.assertNotIn('<table', html)
+        self.assertNotIn('target-table', html)
+        self.assertNotIn('地点 Location', html)
+        self.assertNotIn('目标掉落 Target Loot', html)
         self.assertIn('传奇', html)
         self.assertIn('Legendaries &amp; CPs', html)
         self.assertIn('传奇任务', html)
@@ -292,7 +307,7 @@ class DailyLootTests(unittest.TestCase):
         self.assertEqual(out, [('image', str(cf_wa))])
         self.assertEqual(plugin.session.calls, [])
 
-        # 默认全量即使数据源包含传奇块，也只显示四个区域，不生成传奇缓存
+        # 默认全量在数据源包含传奇块时，把传奇区域追加到最底部，且不生成独立传奇缓存
         reset_cache()
         plugin.session = FakeSession({
             GLOBAL_URL: lambda: FakeResp(200, text=feed),
@@ -301,10 +316,61 @@ class DailyLootTests(unittest.TestCase):
         out = asyncio.run(run_cmd(plugin.daily_global_loot(FakeEvent('/每日掉落'))))
         self.assertEqual(out, [('image', str(cf_full))])
         html = plugin.rendered_html[-1]['html']
+        self.assertEqual(html.count('class="section-title"'), 5)
+        self.assertIn('传奇任务', html)
+        self.assertIn('白牙区域', html)
+        self.assertLess(html.index('中央公园'), html.index('Legendaries &amp; CPs'))
+        self.assertFalse(cf_leg.exists())
+
+    def test_default_full_appends_legendary_and_region_filter_unchanged(self):
+        plugin = self.plugin
+        feed = make_global_feed(date_str=self.today, legendary=True)
+        plugin.session = FakeSession({
+            GLOBAL_URL: lambda: FakeResp(200, text=feed),
+            self.img_url: lambda: FakeResp(200, data=b'FULLLEGENDARYIMG'),
+        })
+        out = asyncio.run(run_cmd(plugin.daily_global_loot(FakeEvent('/每日掉落'))))
+        cf_full, df_full = plugin._get_daily_cache_paths('global_target_loot')
+        self.assertEqual(out, [('image', str(cf_full))])
+        self.assertEqual(df_full.read_text(encoding='utf-8'), self.today)
+        html = plugin.rendered_html[-1]['html']
+        self.assertEqual(html.count('class="section-title"'), 5)
+        self.assertEqual(html.count('class="loot-grid"'), 6)
+        self.assertEqual(html.count('class="loot-item'), 20)
+        self.assertEqual(html.count('class="loot-item recommended"'), 5)
+        self.assertEqual(html.count('class="recommend-badge"'), 5)
+        self.assertLess(html.index('中央公园'), html.index('Legendaries &amp; CPs'))
+        self.assertIn('传奇任务', html)
+        self.assertIn('白牙区域', html)
+        cf_leg, _ = plugin._get_daily_cache_paths('global_target_loot_legendary')
+        self.assertFalse(cf_leg.exists())
+
+        # 单区域筛选仍只显示该区域，不追加传奇
+        reset_cache()
+        plugin.session = FakeSession({
+            GLOBAL_URL: lambda: FakeResp(200, text=feed),
+            self.img_url: lambda: FakeResp(200, data=b'WAIMG'),
+        })
+        out = asyncio.run(run_cmd(plugin.daily_global_loot(FakeEvent('/地皮 华盛顿'))))
+        self.assertEqual(out[0][0], 'image')
+        html = plugin.rendered_html[-1]['html']
+        self.assertEqual(html.count('class="section-title"'), 1)
+        self.assertNotIn('传奇任务', html)
+        self.assertNotIn('白牙区域', html)
+        self.assertNotIn('Legendaries &amp; CPs', html)
+
+        # 数据源没有传奇块时，默认全量仍正常显示四个区域
+        reset_cache()
+        plugin.session = FakeSession({
+            GLOBAL_URL: lambda: FakeResp(200, text=make_global_feed(date_str=self.today)),
+            self.img_url: lambda: FakeResp(200, data=b'FULLIMG'),
+        })
+        out = asyncio.run(run_cmd(plugin.daily_global_loot(FakeEvent('/每日掉落'))))
+        self.assertEqual(out[0][0], 'image')
+        html = plugin.rendered_html[-1]['html']
         self.assertEqual(html.count('class="section-title"'), 4)
         self.assertNotIn('传奇任务', html)
         self.assertNotIn('白牙区域', html)
-        self.assertFalse(cf_leg.exists())
 
     def test_legendary_missing_block_error(self):
         plugin = self.plugin
